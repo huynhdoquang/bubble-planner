@@ -8,9 +8,7 @@ import { useState, useRef, useEffect, useMemo } from 'react';
 import { CAT_BY_ID, fmtDuration } from '../data.js';
 
 // ── layout engine ──────────────────────────────────────────────
-export function layoutBucket(tasks, ppm, movedId) {
-  // Place all tasks EXCEPT movedId first (stable order), then the moved task last
-  // so its row pick doesn't shuffle others' rows mid-drag.
+export function layoutBucket(tasks, ppm, movedId, bucketEndMin) {
   const others = movedId ? tasks.filter(t => t.id !== movedId) : tasks;
   const moved   = movedId ? tasks.find(t => t.id === movedId)  : null;
   const sorted  = [...others].sort((a, b) => a.startMin - b.startMin || b.duration - a.duration);
@@ -18,6 +16,7 @@ export function layoutBucket(tasks, ppm, movedId) {
   const rows = [];
   const placements = new Map();
 
+  const fixedH = Math.max(14, 120 * ppm);
   const place = (t) => {
     let row = 0;
     while (true) {
@@ -28,7 +27,13 @@ export function layoutBucket(tasks, ppm, movedId) {
       if (!conflict) {
         if (!rows[row]) rows[row] = [];
         rows[row].push(t);
-        placements.set(t.id, { row, diameter: Math.max(14, t.duration * ppm) });
+        // Clip capsule width at bucket end so it doesn't overflow
+        const maxW = bucketEndMin != null
+          ? Math.max(14, (bucketEndMin - t.startMin) * ppm)
+          : Infinity;
+        const w = Math.min(Math.max(14, t.duration * ppm), maxW);
+        const h = Math.min(w, fixedH);
+        placements.set(t.id, { row, width: w, height: h });
         return;
       }
       row++;
@@ -38,30 +43,32 @@ export function layoutBucket(tasks, ppm, movedId) {
   for (const t of sorted) place(t);
   if (moved) place(moved);
 
-  const rowHeights = rows.map(arr => Math.max(...arr.map(t => Math.max(14, t.duration * ppm))));
+  const fixedRowH = Math.max(14, 120 * ppm);
+  const rowHeights = rows.map(() => fixedRowH);
   const totalH = rowHeights.reduce((a, b) => a + b, 0);
   return { placements, rowHeights, totalH, rows };
 }
 
 // ── Bubble ─────────────────────────────────────────────────────
-function Bubble({ task, lib, cat, x, y, diameter, shape, showLabel, onPress, isDragging, isContinuation }) {
+function Bubble({ task, lib, cat, x, y, width, height, shape, showLabel, onPress, isDragging, isContinuation }) {
+  const isCapsule = width > height + 2;
+  const minDim    = Math.min(width, height);
+
   let content;
-  if (diameter < 28) {
+  if (minDim < 28) {
     content = null;
-  } else if (diameter < 56) {
-    content = <div className="b-icon" style={{ fontSize: Math.min(20, diameter * 0.42) }}>{lib.icon}</div>;
+  } else if (minDim < 56) {
+    content = <div className="b-icon" style={{ fontSize: Math.min(20, minDim * 0.42) }}>{lib.icon}</div>;
   } else {
     content = (
       <>
-        <div className="b-icon" style={{ fontSize: Math.min(22, diameter * 0.22), marginBottom: 2 }}>{lib.icon}</div>
-        {showLabel && diameter >= 64 && (
-          <div className="b-label" style={{ fontSize: Math.min(13, Math.max(10, diameter * 0.13)) }}>
+        <div className="b-icon" style={{ fontSize: Math.min(22, height * 0.22), marginBottom: 2 }}>{lib.icon}</div>
+        {showLabel && minDim >= 56 && (
+          <div className="b-label" style={{ fontSize: Math.min(13, Math.max(10, height * 0.13)) }}>
             {lib.name}
           </div>
         )}
-        {diameter >= 84 && (
-          <div className="b-time">{fmtDuration(task.duration)}</div>
-        )}
+        {height >= 84 && <div className="b-time">{fmtDuration(task.duration)}</div>}
       </>
     );
   }
@@ -71,14 +78,22 @@ function Bubble({ task, lib, cat, x, y, diameter, shape, showLabel, onPress, isD
   const inset  = `inset 0 1px 0 oklch(96% 0.02 80 / .25), inset 0 -10px 24px ${cat.c2}`;
   const shadow = `0 6px 16px oklch(15% 0.02 60 / .55), 0 1px 0 oklch(15% 0.02 60 / .6)`;
 
+  // Capsule border-radius respects shape setting
+  let borderRadius;
+  if (isCapsule) {
+    if (shape === 'rect')     borderRadius = 12;
+    else if (shape === 'squircle') borderRadius = Math.round(height * 0.36);
+    else                      borderRadius = height / 2;
+  }
+
   return (
     <div
-      className={`bubble shape-${shape} ${isDragging ? 'dragging-source' : ''} ${isContinuation ? 'continuation' : ''}`}
+      className={`bubble ${isCapsule ? 'shape-capsule' : `shape-${shape}`} ${isDragging ? 'dragging-source' : ''} ${isContinuation ? 'continuation' : ''}`}
       style={{
-        left: x, top: y, width: diameter, height: diameter,
+        left: x, top: y, width, height,
         transform: 'translate(-50%, -50%)',
-        background: grad,
-        border,
+        borderRadius,
+        background: grad, border,
         boxShadow: `${inset}, ${shadow}`,
       }}
       onPointerDown={onPress}
@@ -95,6 +110,7 @@ export function Bucket({
   alignment = 'bottom',
   onTaskTap, onDragStart, draggingId, ghost,
   registerTrackEl, continuationFor, onAddInBucket,
+  nowMin,
 }) {
   const startMin  = bucket.startHour * 60;
   const endMin    = bucket.endHour   * 60;
@@ -108,9 +124,8 @@ export function Bucket({
 
   const inBucket = tasks.filter(t => t.startMin >= startMin && t.startMin < endMin);
   const { placements, rowHeights, totalH } = useMemo(
-    () => layoutBucket(inBucket, ppm, draggingId),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [JSON.stringify(inBucket), ppm, draggingId]
+    () => layoutBucket(inBucket, ppm, draggingId, endMin),
+    [JSON.stringify(inBucket), ppm, draggingId, endMin]
   );
 
   const minsBooked  = inBucket.reduce((s, t) => s + Math.min(t.duration, endMin - t.startMin), 0);
@@ -119,7 +134,6 @@ export function Bucket({
   const trackHeight = Math.max(70, totalH + bottomPad + topPad);
   const ratio       = Math.min(1, minsBooked / span);
 
-  // Row band coords come pre-computed from the ghost object
   const ghostBand = (ghost && ghost.bucketId === bucket.id)
     ? { top: ghost.bandTop, height: ghost.bandHeight }
     : null;
@@ -129,6 +143,10 @@ export function Bucket({
     const x = (h - bucket.startHour) * 60 * ppm;
     ticks.push({ h, x, major: h % 2 === 0 });
   }
+
+  // Current time indicator
+  const nowInRange = nowMin !== undefined && nowMin >= startMin && nowMin < endMin;
+  const nowX       = nowInRange ? (nowMin - startMin) * ppm : null;
 
   return (
     <section className="bucket">
@@ -189,42 +207,43 @@ export function Bucket({
             const cat   = CAT_BY_ID[lib.categoryId];
             const place = placements.get(t.id);
             if (!place) return null;
-            const cxLeft    = (t.startMin - startMin) * ppm;
-            const x         = cxLeft + place.diameter / 2;
-            let bandBottom  = trackHeight - bottomPad;
+            const cxLeft   = (t.startMin - startMin) * ppm;
+            const x        = cxLeft + place.width / 2;
+            let bandBottom = trackHeight - bottomPad;
             for (let i = 0; i < place.row; i++) bandBottom -= rowHeights[i];
             const y = alignment === 'bottom'
-              ? bandBottom - place.diameter / 2
+              ? bandBottom - place.height / 2
               : bandBottom - rowHeights[place.row] / 2;
             return (
               <Bubble
                 key={t.id}
                 task={t} lib={lib} cat={cat}
                 x={x} y={y}
-                diameter={place.diameter}
-                shape={shape}
-                showLabel={showLabel}
+                width={place.width} height={place.height}
+                shape={shape} showLabel={showLabel}
                 isDragging={draggingId === t.id}
-                onPress={(e) => onDragStart(e, t, lib, cat, place.diameter)}
+                onPress={(e) => onDragStart(e, t, lib, cat, place.width, place.height)}
               />
             );
           })}
 
           {/* Overnight continuation */}
           {continuationFor && bucket.id === 'morning' && (() => {
-            const c   = continuationFor;
-            const lib = library.find(l => l.id === c.taskId);
+            const c      = continuationFor;
+            const lib    = library.find(l => l.id === c.taskId);
             if (!lib) return null;
-            const cat      = CAT_BY_ID[lib.categoryId];
-            const diameter = Math.max(14, c.remainingMin * ppm);
-            const x        = diameter / 2;
-            const y        = trackHeight - bottomPad - diameter / 2;
+            const cat    = CAT_BY_ID[lib.categoryId];
+            const fixedH = Math.max(14, 120 * ppm);
+            const bW     = Math.max(14, c.remainingMin * ppm);
+            const bH     = Math.min(bW, fixedH);
+            const x      = bW / 2;
+            const y      = trackHeight - bottomPad - bH / 2;
             return (
               <Bubble
                 key="cont"
                 task={{ ...c, duration: c.remainingMin, startMin: bucket.startHour * 60 }}
                 lib={lib} cat={cat}
-                x={x} y={y} diameter={diameter}
+                x={x} y={y} width={bW} height={bH}
                 shape={shape} showLabel={false}
                 isContinuation
                 onPress={() => {}}
@@ -233,15 +252,29 @@ export function Bucket({
           })()}
 
           {/* Ghost drop indicator */}
-          {ghost && ghost.bucketId === bucket.id && (
-            <div
-              className={`ghost shape-${shape}`}
-              style={{
-                left: ghost.x, top: ghost.y,
-                width: ghost.d, height: ghost.d,
-                transform: 'translate(-50%, -50%)',
-              }}
-            />
+          {ghost && ghost.bucketId === bucket.id && (() => {
+            let br;
+            if (ghost.isCapsule) {
+              if (shape === 'rect')          br = 12;
+              else if (shape === 'squircle') br = Math.round(ghost.h * 0.36);
+              else                           br = ghost.h / 2;
+            }
+            return (
+              <div
+                className={`ghost ${ghost.isCapsule ? '' : `shape-${shape}`}`}
+                style={{
+                  left: ghost.x, top: ghost.y,
+                  width: ghost.w, height: ghost.h,
+                  transform: 'translate(-50%, -50%)',
+                  borderRadius: ghost.isCapsule ? br : undefined,
+                }}
+              />
+            );
+          })()}
+
+          {/* Current time "now" line */}
+          {nowInRange && (
+            <div className="now-line" style={{ left: nowX }} />
           )}
         </div>
       </div>

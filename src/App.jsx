@@ -2,15 +2,16 @@ import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import './styles.css';
 
 import {
-  BUCKETS, SEED_DAY, TASK_LIBRARY, STORAGE_KEY,
+  BUCKETS, SEED_DAY, TASK_LIBRARY, STORAGE_KEY, STORAGE_KEY_V3,
   fmtTime, fmtDuration, snap15, newId,
+  todayStr, addDays, emptyDay,
 } from './data.js';
-import { layoutBucket, Bucket } from './components/Bubbles.jsx';
+import { Bucket } from './components/Bubbles.jsx';
 import { IOSDevice } from './components/IOSFrame.jsx';
 import { useTweaks } from './hooks/useTweaks.js';
 import {
   ComposeTaskSheet, CreateTaskSheet, EditTaskSheet,
-  SettingsSheet, DailyMemo,
+  SettingsSheet, DailyMemo, StatsSection,
 } from './components/Screens.jsx';
 
 const TWEAK_DEFAULTS = {
@@ -23,15 +24,30 @@ const TWEAK_DEFAULTS = {
 
 function loadState() {
   try {
+    // Try v4 first
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return null;
-    const s = JSON.parse(raw);
-    if (s && s.v === 3) return s;
+    if (raw) {
+      const s = JSON.parse(raw);
+      if (s && s.v === 4) return s;
+    }
+    // Migrate from v3
+    const raw3 = localStorage.getItem(STORAGE_KEY_V3);
+    if (raw3) {
+      const s = JSON.parse(raw3);
+      if (s && s.v === 3 && s.day) {
+        const dateStr = s.day.date || todayStr();
+        return {
+          days: { [dateStr]: { date: dateStr, tasks: s.day.tasks || [], memo: s.day.memo || { mood: '', text: '' } } },
+          currentDate: dateStr,
+          library: s.library || TASK_LIBRARY,
+        };
+      }
+    }
   } catch (e) {}
   return null;
 }
 function saveState(s) {
-  try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...s, v: 3 })); } catch (e) {}
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...s, v: 4 })); } catch (e) {}
 }
 
 function App() {
@@ -39,21 +55,76 @@ function App() {
 
   const [state, setState] = useState(() => {
     const stored = loadState();
-    return stored || { day: SEED_DAY, library: TASK_LIBRARY };
+    return stored || {
+      days: { [SEED_DAY.date]: SEED_DAY },
+      currentDate: SEED_DAY.date,
+      library: TASK_LIBRARY,
+    };
   });
   useEffect(() => saveState(state), [state]);
 
-  const { day, library } = state;
-  const setDay     = (u) => setState(s => ({ ...s, day: typeof u === 'function' ? u(s.day) : u }));
+  const { days, currentDate, library } = state;
+  const day = days[currentDate] || emptyDay(currentDate);
+
+  const setDay = (u) => setState(s => {
+    const cur = s.days[s.currentDate] || emptyDay(s.currentDate);
+    return { ...s, days: { ...s.days, [s.currentDate]: typeof u === 'function' ? u(cur) : u } };
+  });
   const setLibrary = (u) => setState(s => ({ ...s, library: typeof u === 'function' ? u(s.library) : u }));
+  const navDate    = (n)  => setState(s => ({ ...s, currentDate: addDays(s.currentDate, n) }));
 
   const [modal, setModal] = useState(null);
   const [drag,  setDrag]  = useState(null);
   const trackRefs = useRef({});
   const trashRef  = useRef(null);
   const scrollRef = useRef(null);
-  const [toast, setToast] = useState(null);
-  const showToast = (msg) => { setToast(msg); setTimeout(() => setToast(null), 2200); };
+
+  const [toast,    setToast]    = useState(null);
+  const [undoTask, setUndoTask] = useState(null);
+  const toastTimerRef = useRef(null);
+
+  const showToast = (msg, undoData = null) => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    setToast(msg);
+    setUndoTask(undoData);
+    toastTimerRef.current = setTimeout(() => {
+      setToast(null);
+      setUndoTask(null);
+    }, 2800);
+  };
+
+  const undoDelete = () => {
+    if (!undoTask) return;
+    setDay(d => ({ ...d, tasks: [...d.tasks, undoTask] }));
+    setUndoTask(null);
+    setToast(null);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+  };
+
+  // Current time — updated every 30s
+  const [nowMin, setNowMin] = useState(() => {
+    const d = new Date();
+    return d.getHours() * 60 + d.getMinutes();
+  });
+  useEffect(() => {
+    const id = setInterval(() => {
+      const d = new Date();
+      setNowMin(d.getHours() * 60 + d.getMinutes());
+    }, 30000);
+    return () => clearInterval(id);
+  }, []);
+
+  const scrollDragRef = useRef(null);
+  const onScrollPointerDown = (e) => {
+    if (drag || e.target.closest('.bubble') || e.target.closest('button')) return;
+    scrollDragRef.current = { startY: e.clientY, startTop: scrollRef.current.scrollTop };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+  const onScrollPointerMove = (e) => {
+    if (!scrollDragRef.current) return;
+    scrollRef.current.scrollTop = scrollDragRef.current.startTop - (e.clientY - scrollDragRef.current.startY);
+  };
+  const onScrollPointerUp = () => { scrollDragRef.current = null; };
 
   // Lock scroll while dragging
   useEffect(() => {
@@ -92,20 +163,47 @@ function App() {
 
   const onAddInstance    = (inst) => { setDay(d => ({ ...d, tasks: [...d.tasks, inst] })); setModal(null); };
   const onUpdateInstance = (inst) => { setDay(d => ({ ...d, tasks: d.tasks.map(x => x.id === inst.id ? inst : x) })); setModal(null); };
-  const onDeleteInstance = (id)   => { setDay(d => ({ ...d, tasks: d.tasks.filter(x => x.id !== id) })); setModal(null); };
+  const onDeleteInstance = (id)   => {
+    const task = day.tasks.find(x => x.id === id);
+    const lib  = library.find(l => l.id === task?.taskId);
+    setDay(d => ({ ...d, tasks: d.tasks.filter(x => x.id !== id) }));
+    setModal(null);
+    showToast(`Đã xóa "${lib?.name || 'Task'}"`, task);
+  };
+  const onDuplicateInstance = (inst) => {
+    const newInst = { ...inst, id: newId(), startMin: snap15(inst.startMin + inst.duration) };
+    setDay(d => ({ ...d, tasks: [...d.tasks, newInst] }));
+    setModal(null);
+    showToast('Đã sao chép task');
+  };
 
-  const setMood    = (m)    => setDay(d => ({ ...d, memo: { ...d.memo, mood: m } }));
-  const setMemoText = (txt) => setDay(d => ({ ...d, memo: { ...d.memo, text: txt } }));
+  // Library edit/delete — affects all days
+  const onUpdateLib = (libTask) => setLibrary(L => L.map(x => x.id === libTask.id ? libTask : x));
+  const onDeleteLib = (id) => {
+    setLibrary(L => L.filter(x => x.id !== id));
+    setState(s => ({
+      ...s,
+      days: Object.fromEntries(
+        Object.entries(s.days).map(([date, d]) => [
+          date,
+          { ...d, tasks: d.tasks.filter(t => t.taskId !== id) },
+        ])
+      ),
+    }));
+  };
+
+  const setMood     = (m)    => setDay(d => ({ ...d, memo: { ...d.memo, mood: m } }));
+  const setMemoText = (txt)  => setDay(d => ({ ...d, memo: { ...d.memo, text: txt } }));
 
   // ── Drag & drop ────────────────────────────────────────────
-  const dragRefs = useRef({ startX: 0, startY: 0, instance: null, lib: null, cat: null, diameter: 0, started: false, longPress: null });
+  const dragRefs = useRef({ startX: 0, startY: 0, instance: null, lib: null, cat: null, width: 0, height: 0, started: false, longPress: null });
 
-  const onDragStart = (e, instance, lib, cat, diameter) => {
+  const onDragStart = (e, instance, lib, cat, width, height) => {
     if (drag) return;
     e.preventDefault();
     const refs = dragRefs.current;
     refs.startX = e.clientX; refs.startY = e.clientY;
-    refs.instance = instance; refs.lib = lib; refs.cat = cat; refs.diameter = diameter;
+    refs.instance = instance; refs.lib = lib; refs.cat = cat; refs.width = width; refs.height = height;
     refs.started = false;
 
     refs.longPress = setTimeout(() => {
@@ -134,16 +232,15 @@ function App() {
     const refs = dragRefs.current;
     refs.started = true;
     if (refs.longPress) clearTimeout(refs.longPress);
-    setDrag({ id: refs.instance.id, instance: refs.instance, libTask: refs.lib, cat: refs.cat, diameter: refs.diameter, px: x, py: y, ghost: null });
+    setDrag({ id: refs.instance.id, instance: refs.instance, libTask: refs.lib, cat: refs.cat, width: refs.width, height: refs.height, px: x, py: y, ghost: null });
     if (navigator.vibrate) try { navigator.vibrate(8); } catch (e) {}
   };
 
-  // Compute ghost: snap position + which row + row band bounds
   const computeGhost = useCallback((clientX, clientY) => {
-    const refs     = dragRefs.current;
-    const diameter = refs.diameter;
+    const refs  = dragRefs.current;
+    const taskW = refs.width;
+    const taskH = refs.height;
 
-    // Find target bucket
     let target = null;
     for (const [bid, info] of Object.entries(trackRefs.current)) {
       const r = info.el.getBoundingClientRect();
@@ -162,41 +259,40 @@ function App() {
     if (!target) return null;
 
     const { info, rect, bid } = target;
-    const localX          = clientX - rect.left;
-    const leftEdgeX       = Math.max(0, localX - diameter / 2);
-    const startMinRaw     = info.startMin + leftEdgeX / info.ppm;
-    let startMin          = snap15(startMinRaw);
-    const maxStart        = info.endMin - refs.instance.duration;
+
+    const localX      = clientX - rect.left;
+    const leftEdgeX   = Math.max(0, localX - taskW / 2);
+    const startMinRaw = info.startMin + leftEdgeX / info.ppm;
+    let startMin      = snap15(startMinRaw);
+    const maxStart    = info.endMin - refs.instance.duration;
     startMin = maxStart < info.startMin ? info.startMin : Math.max(info.startMin, Math.min(maxStart, startMin));
 
-    // Simulate layout to find which row the ghost lands in
-    const others    = day.tasks.filter(x => x.id !== refs.instance.id && x.startMin >= info.startMin && x.startMin < info.endMin);
-    const tentative = { ...refs.instance, startMin };
-    const sim       = layoutBucket([...others, tentative], info.ppm, tentative.id);
-    const place     = sim.placements.get(tentative.id);
-
+    const fixedRowH   = Math.max(14, 120 * info.ppm);
     const bottomPad   = 8;
     const topPad      = 8;
-    const trackHeight = Math.max(70, sim.totalH + bottomPad + topPad);
+    const trackHeight = rect.height;
+    const localY      = clientY - rect.top;
+    const fromBottom  = trackHeight - bottomPad - localY;
+    const numRows     = Math.max(1, Math.round((trackHeight - topPad - bottomPad) / fixedRowH));
+    const targetRow   = Math.max(0, Math.min(numRows - 1, Math.floor(fromBottom / fixedRowH)));
 
-    let rowBandBottom = trackHeight - bottomPad;
-    for (let i = 0; i < place.row; i++) rowBandBottom -= (sim.rowHeights[i] || 0);
-    const rowH    = sim.rowHeights[place.row] || diameter;
-    const bandTop = rowBandBottom - rowH;
+    const rowBandBottom = trackHeight - bottomPad - targetRow * fixedRowH;
+    const bandTop       = rowBandBottom - fixedRowH;
 
     const y = (t.alignment || 'bottom') === 'bottom'
-      ? rowBandBottom - diameter / 2
-      : rowBandBottom - rowH / 2;
+      ? rowBandBottom - taskH / 2
+      : rowBandBottom - fixedRowH / 2;
 
-    const ghostX = (startMin - info.startMin) * info.ppm + diameter / 2;
+    const ghostX    = (startMin - info.startMin) * info.ppm + taskW / 2;
+    const isCapsule = taskW > taskH + 2;
 
     return {
-      bucketId: bid, x: ghostX, y, d: diameter,
+      bucketId: bid, x: ghostX, y, w: taskW, h: taskH, isCapsule,
       startMin, durationMin: refs.instance.duration,
-      row: place.row,
-      bandTop, bandHeight: rowH,  // precomputed row highlight coords
+      row: targetRow,
+      bandTop, bandHeight: fixedRowH,
     };
-  }, [day.tasks, t.alignment]);
+  }, [t.alignment]);
 
   const isOverTrash = (x, y) => {
     if (!trashRef.current) return false;
@@ -215,9 +311,10 @@ function App() {
     if (isOverTrash(x, y)) {
       const id   = refs0.instance.id;
       const name = refs0.lib?.name || 'Task';
+      const task = refs0.instance;
       setDay(d => ({ ...d, tasks: d.tasks.filter(o => o.id !== id) }));
       setDrag(null);
-      showToast(`Đã xóa "${name}"`);
+      showToast(`Đã xóa "${name}"`, task);
       if (navigator.vibrate) try { navigator.vibrate(12); } catch (e) {}
       return;
     }
@@ -226,38 +323,11 @@ function App() {
 
     const newStart = ghost.startMin;
     const movedId  = refs0.instance.id;
-    const oldStart = refs0.instance.startMin;
-    const dur      = refs0.instance.duration;
 
-    setDay(d => {
-      // Find the bucket for the ghost target
-      const info = trackRefs.current[ghost.bucketId];
-      if (!info) return { ...d, tasks: d.tasks.map(o => o.id === movedId ? { ...o, startMin: newStart } : o) };
-
-      // After moving, compute placement of the moved task to find its row
-      const otherTasks = d.tasks.filter(o => o.id !== movedId && o.startMin >= info.startMin && o.startMin < info.endMin);
-      const movedMock  = { ...refs0.instance, startMin: newStart };
-      const simAfter   = layoutBucket([...otherTasks, movedMock], info.ppm, null);
-      const movedPlace = simAfter.placements.get(movedId);
-      const movedRow   = movedPlace ? movedPlace.row : 0;
-
-      // Find swap candidate: a task in same row that overlaps the new position
-      let partner = null;
-      for (const [, place] of simAfter.placements) {
-        if (place === movedPlace) continue;
-        const o = otherTasks.find(ot => simAfter.placements.get(ot.id) === place);
-        if (!o) continue;
-        if (simAfter.placements.get(o.id)?.row !== movedRow) continue;
-        const overlaps = !(newStart + dur <= o.startMin || o.startMin + o.duration <= newStart);
-        if (overlaps) { partner = o; break; }
-      }
-
-      let next = d.tasks.map(o => o.id === movedId ? { ...o, startMin: newStart } : o);
-      if (partner) {
-        next = next.map(o => o.id === partner.id ? { ...o, startMin: oldStart } : o);
-      }
-      return { ...d, tasks: next };
-    });
+    setDay(d => ({
+      ...d,
+      tasks: d.tasks.map(o => o.id === movedId ? { ...o, startMin: newStart } : o),
+    }));
     setDrag(null);
   };
 
@@ -269,23 +339,41 @@ function App() {
     .filter(Boolean)[0];
 
   const totalBooked = day.tasks.reduce((s, task) => s + task.duration, 0);
-  const today       = new Date();
-  const dayNames    = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
-  const dayJa       = ['Nichiyōbi','Getsuyōbi','Kayōbi','Suiyōbi','Mokuyōbi','Kin\'yōbi','Doyōbi'];
-  const monthNames  = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+
+  // Parse currentDate for display
+  const [dateYear, dateMon, dateDayN] = currentDate.split('-').map(Number);
+  const parsedDate = new Date(dateYear, dateMon - 1, dateDayN);
+  const dayNames   = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+  const dayJa      = ['日','月','火','水','木','金','土'];
+  const monthNames = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  const isToday    = currentDate === todayStr();
 
   return (
     <div className={`app ${drag ? 'is-dragging' : ''}`}>
-      <div className="scroll" ref={scrollRef}>
+      <div className="scroll" ref={scrollRef}
+        onPointerDown={onScrollPointerDown}
+        onPointerMove={onScrollPointerMove}
+        onPointerUp={onScrollPointerUp}
+        onPointerCancel={onScrollPointerUp}
+      >
         <div className="topbar">
-          <div className="date">
-            <div>
-              <div className="day-week">{dayNames[today.getDay()]} · {dayJa[today.getDay()]}</div>
-              <div className="day-num" style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
-                {String(today.getDate()).padStart(2, '0')}
-                <span className="day-month">{monthNames[today.getMonth()]} {today.getFullYear()}</span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+            <button className="icon-btn" style={{ width: 32, height: 32, fontSize: 18 }}
+              onClick={() => navDate(-1)} aria-label="Ngày trước">‹</button>
+            <div className="date">
+              <div>
+                <div className="day-week">
+                  {dayNames[parsedDate.getDay()]} · {dayJa[parsedDate.getDay()]}
+                  {isToday && <span style={{ marginLeft: 6, fontSize: 9, color: 'var(--gold)', letterSpacing: '.08em', verticalAlign: 'middle' }}>今日</span>}
+                </div>
+                <div className="day-num" style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
+                  {String(parsedDate.getDate()).padStart(2, '0')}
+                  <span className="day-month">{monthNames[parsedDate.getMonth()]} {parsedDate.getFullYear()}</span>
+                </div>
               </div>
             </div>
+            <button className="icon-btn" style={{ width: 32, height: 32, fontSize: 18 }}
+              onClick={() => navDate(1)} aria-label="Ngày sau">›</button>
           </div>
           <div className="actions">
             <button className="icon-btn" onClick={() => setModal({ kind: 'settings' })} aria-label="settings">
@@ -318,8 +406,11 @@ function App() {
               bucketId: b.id,
               suggestedStart: snap15(suggestStartInBucket(b.id, 45)),
             })}
+            nowMin={isToday ? nowMin : undefined}
           />
         ))}
+
+        <StatsSection tasks={day.tasks} library={library} />
 
         <DailyMemo memo={day.memo} onSetMood={setMood} onSetText={setMemoText} />
 
@@ -339,47 +430,72 @@ function App() {
         </div>
       )}
 
-      {/* Toast */}
-      {toast && <div className="toast">{toast}</div>}
-
-      {/* Drag clone */}
-      {drag && (
-        <div className="drag-clone" style={{
-          left: drag.px, top: drag.py,
-          width: drag.diameter, height: drag.diameter,
-          opacity: drag.overTrash ? 0.4 : 1,
-          filter: drag.overTrash ? 'grayscale(.6)' : 'drop-shadow(0 12px 24px rgba(0,0,0,.5))',
-        }}>
-          <div className={`bubble shape-${t.shape}`} style={{
-            position: 'static', transform: 'none',
-            width: '100%', height: '100%',
-            background: `radial-gradient(circle at 32% 30%, ${drag.cat.c1} 0%, ${drag.cat.c2} 78%, oklch(28% 0.04 60) 100%)`,
-            border: '.5px solid oklch(96% 0.02 80 / 0.18)',
-            boxShadow: `inset 0 1px 0 oklch(96% 0.02 80 / .25), 0 12px 32px rgba(0,0,0,.6)`,
-          }}>
-            {drag.diameter >= 28 && (
-              <div className="b-icon" style={{ fontSize: Math.min(20, drag.diameter * 0.32) }}>
-                {drag.libTask.icon}
-              </div>
-            )}
-            {drag.diameter >= 64 && (
-              <div className="b-label" style={{ fontSize: Math.min(13, Math.max(10, drag.diameter * 0.13)) }}>
-                {drag.libTask.name}
-              </div>
-            )}
-            {drag.ghost && (
-              <div style={{
-                position: 'absolute', bottom: -22, left: '50%', transform: 'translateX(-50%)',
-                fontFamily: 'var(--mono)', fontSize: 10, color: 'var(--gold)',
-                background: 'oklch(15% 0.012 55 / .7)', padding: '2px 6px', borderRadius: 4,
-                border: '.5px solid var(--gold)', whiteSpace: 'nowrap',
-              }}>
-                {fmtTime(drag.ghost.startMin)} – {fmtTime(drag.ghost.startMin + drag.ghost.durationMin)}
-              </div>
-            )}
-          </div>
+      {/* Toast with undo */}
+      {toast && (
+        <div className="toast" style={{ pointerEvents: 'auto', display: 'flex', alignItems: 'center', gap: 10 }}>
+          <span>{toast}</span>
+          {undoTask && (
+            <button onClick={undoDelete} style={{
+              color: 'var(--gold)', fontFamily: 'var(--serif)', fontSize: 12, fontWeight: 600,
+              letterSpacing: '.06em', padding: '3px 8px',
+              borderRadius: 6, border: '.5px solid var(--gold)',
+              background: 'transparent', cursor: 'default',
+            }}>Hoàn tác</button>
+          )}
         </div>
       )}
+
+      {/* Drag clone */}
+      {drag && (() => {
+        const isCapsule = drag.width > drag.height + 2;
+        const minDim    = Math.min(drag.width, drag.height);
+        let borderRadius;
+        if (isCapsule) {
+          if (t.shape === 'rect')          borderRadius = 12;
+          else if (t.shape === 'squircle') borderRadius = Math.round(drag.height * 0.36);
+          else                             borderRadius = drag.height / 2;
+        }
+        return (
+          <div className="drag-clone" style={{
+            left: drag.px, top: drag.py,
+            width: drag.width, height: drag.height,
+            opacity: drag.overTrash ? 0.4 : 1,
+            filter: drag.overTrash ? 'grayscale(.6)' : 'drop-shadow(0 12px 24px rgba(0,0,0,.5))',
+          }}>
+            <div
+              className={`bubble ${isCapsule ? 'shape-capsule' : `shape-${t.shape}`}`}
+              style={{
+                position: 'static', transform: 'none',
+                width: '100%', height: '100%',
+                borderRadius,
+                background: `radial-gradient(circle at 32% 30%, ${drag.cat.c1} 0%, ${drag.cat.c2} 78%, oklch(28% 0.04 60) 100%)`,
+                border: '.5px solid oklch(96% 0.02 80 / 0.18)',
+                boxShadow: `inset 0 1px 0 oklch(96% 0.02 80 / .25), 0 12px 32px rgba(0,0,0,.6)`,
+              }}>
+              {minDim >= 28 && (
+                <div className="b-icon" style={{ fontSize: Math.min(20, drag.height * 0.32) }}>
+                  {drag.libTask.icon}
+                </div>
+              )}
+              {drag.height >= 56 && (
+                <div className="b-label" style={{ fontSize: Math.min(13, Math.max(10, drag.height * 0.13)) }}>
+                  {drag.libTask.name}
+                </div>
+              )}
+              {drag.ghost && (
+                <div style={{
+                  position: 'absolute', top: -26, left: '50%', transform: 'translateX(-50%)',
+                  fontFamily: 'var(--mono)', fontSize: 10, color: 'var(--gold)',
+                  background: 'oklch(15% 0.012 55 / .7)', padding: '2px 6px', borderRadius: 4,
+                  border: '.5px solid var(--gold)', whiteSpace: 'nowrap',
+                }}>
+                  {fmtTime(drag.ghost.startMin)} – {fmtTime(drag.ghost.startMin + drag.ghost.durationMin)}
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Modals */}
       {modal?.kind === 'compose' && (
@@ -391,6 +507,7 @@ function App() {
           onClose={() => setModal(null)}
           onAdd={onAddInstance}
           onCreateLib={() => setModal({ ...modal, _stash: modal, kind: 'create' })}
+          onEditLib={(libTask) => setModal({ ...modal, _stash: modal, kind: 'editLib', libTask })}
         />
       )}
       {modal?.kind === 'create' && (
@@ -404,6 +521,20 @@ function App() {
           }}
         />
       )}
+      {modal?.kind === 'editLib' && (
+        <CreateTaskSheet
+          initialValues={modal.libTask}
+          onClose={() => setModal(modal._stash || null)}
+          onUpdate={(libTask) => {
+            onUpdateLib(libTask);
+            setModal(modal._stash || null);
+          }}
+          onDelete={() => {
+            onDeleteLib(modal.libTask.id);
+            setModal(modal._stash ? { ...modal._stash, preselectId: null } : null);
+          }}
+        />
+      )}
       {modal?.kind === 'edit' && (() => {
         const lib = library.find(l => l.id === modal.instance.taskId);
         return (
@@ -413,6 +544,7 @@ function App() {
             onClose={() => setModal(null)}
             onUpdate={onUpdateInstance}
             onDelete={() => onDeleteInstance(modal.instance.id)}
+            onDuplicate={() => onDuplicateInstance(modal.instance)}
           />
         );
       })()}
@@ -421,7 +553,14 @@ function App() {
           tweaks={t}
           setTweak={setTweak}
           onClose={() => setModal(null)}
-          onReset={() => { setState({ day: SEED_DAY, library: TASK_LIBRARY }); setModal(null); }}
+          onReset={() => {
+            setState({
+              days: { [SEED_DAY.date]: SEED_DAY },
+              currentDate: SEED_DAY.date,
+              library: TASK_LIBRARY,
+            });
+            setModal(null);
+          }}
         />
       )}
     </div>

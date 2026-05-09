@@ -1,7 +1,26 @@
-// Screens.jsx — Compose, Create, Edit, Settings, DailyMemo
+// Screens.jsx — Compose, Create, Edit, Settings, DailyMemo, Stats
 
-import { useState } from 'react';
+import { useState, useRef } from 'react';
 import { CATEGORIES, CAT_BY_ID, BUCKETS, fmtTime, fmtDuration, snap15, newId } from '../data.js';
+
+function useHDragScroll() {
+  const ref  = useRef(null);
+  const drag = useRef(null);
+  const on = {
+    onPointerDown: (e) => {
+      if (e.target.closest('button')) return;
+      drag.current = { startX: e.clientX, startLeft: ref.current.scrollLeft };
+      e.currentTarget.setPointerCapture(e.pointerId);
+    },
+    onPointerMove: (e) => {
+      if (!drag.current) return;
+      ref.current.scrollLeft = drag.current.startLeft - (e.clientX - drag.current.startX);
+    },
+    onPointerUp:     () => { drag.current = null; },
+    onPointerCancel: () => { drag.current = null; },
+  };
+  return [ref, on];
+}
 
 // ── Sheet shell ────────────────────────────────────────────────
 function Sheet({ title, sub, onClose, children, full }) {
@@ -23,115 +42,140 @@ function Sheet({ title, sub, onClose, children, full }) {
 }
 
 // ── Compose (single screen: pick + duration + start) ──────────
-export function ComposeTaskSheet({ bucketId, library, suggestedStart, preselectId, onClose, onAdd, onCreateLib }) {
+export function ComposeTaskSheet({ bucketId, library, suggestedStart, preselectId, onClose, onAdd, onCreateLib, onEditLib }) {
   const bucket = BUCKETS.find(b => b.id === bucketId);
-  const [filter, setFilter]     = useState('all');
   const [picked, setPicked]     = useState(preselectId || null);
   const [duration, setDuration] = useState(45);
   const [startMin, setStartMin] = useState(suggestedStart);
+  const [search, setSearch]     = useState('');
+  const [taskRef, taskDrag] = useHDragScroll();
+  const [durRef,  durDrag]  = useHDragScroll();
 
-  const filtered  = filter === 'all' ? library : library.filter(t => t.categoryId === filter);
+  const filteredLib = search
+    ? library.filter(t =>
+        t.name.toLowerCase().includes(search.toLowerCase()) ||
+        t.icon.includes(search)
+      )
+    : library;
+
   const pickedLib = picked ? library.find(l => l.id === picked) : null;
   const cat       = pickedLib ? CAT_BY_ID[pickedLib.categoryId] : null;
-  const DURATIONS = [15, 30, 45, 60, 90, 120];
+  const DURATIONS = [15, 30, 45, 60, 90, 120, 150, 180, 240];
 
   return (
-    <Sheet title={`Thêm vào ${bucket.name}`} sub={`NEW · ${bucket.ja}`} onClose={onClose} full>
+    <Sheet title={`Thêm vào ${bucket.name}`} sub={`NEW · ${bucket.ja}`} onClose={onClose}>
       <div className="sheet-body" style={{ paddingBottom: 8 }}>
 
-        {/* Preview bubble */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 14, padding: '4px 0 14px' }}>
+        {/* Preview row */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '2px 0 12px' }}>
           <div style={{
-            width: 64, height: 64, borderRadius: '50%', flex: 'none',
+            width: 52, height: 52, borderRadius: '50%', flex: 'none',
             background: pickedLib
               ? `radial-gradient(circle at 32% 30%, ${cat.c1} 0%, ${cat.c2} 78%, oklch(28% 0.04 60) 100%)`
               : 'transparent',
-            border: pickedLib
-              ? '.5px solid oklch(96% 0.02 80 / 0.18)'
-              : '.5px dashed var(--line-2)',
+            border: pickedLib ? '.5px solid oklch(96% 0.02 80 / 0.18)' : '.5px dashed var(--line-2)',
             boxShadow: pickedLib ? 'inset 0 1px 0 oklch(96% 0.02 80 / .25), 0 6px 16px rgba(0,0,0,.4)' : 'none',
             display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
-            color: 'oklch(98% 0.01 80)', fontFamily: 'var(--serif)',
+            color: 'oklch(98% 0.01 80)',
           }}>
-            {pickedLib ? (
-              <>
-                <div style={{ fontSize: 22 }}>{pickedLib.icon}</div>
-                <div style={{ fontSize: 9, marginTop: 2, fontFamily: 'var(--mono)' }}>{fmtDuration(duration)}</div>
-              </>
-            ) : <span style={{ color: 'var(--ink-4)', fontSize: 20 }}>?</span>}
+            {pickedLib
+              ? <><div style={{ fontSize: 18 }}>{pickedLib.icon}</div><div style={{ fontSize: 8, marginTop: 1, fontFamily: 'var(--mono)' }}>{fmtDuration(duration)}</div></>
+              : <span style={{ color: 'var(--ink-4)', fontSize: 18 }}>?</span>}
           </div>
           <div style={{ minWidth: 0, flex: 1 }}>
-            <div style={{ fontFamily: 'var(--serif)', fontSize: 17, color: 'var(--ink-1)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-              {pickedLib ? pickedLib.name : 'Chọn task'}
+            <div style={{ fontFamily: 'var(--serif)', fontSize: 16, color: pickedLib ? 'var(--ink-1)' : 'var(--ink-4)' }}>
+              {pickedLib ? pickedLib.name : 'Chọn task bên dưới'}
             </div>
-            <div style={{ fontFamily: 'var(--mono)', fontSize: 12, color: 'var(--ink-3)', marginTop: 4, fontVariantNumeric: 'tabular-nums' }}>
+            <div style={{ fontFamily: 'var(--mono)', fontSize: 12, color: 'var(--ink-3)', marginTop: 3, fontVariantNumeric: 'tabular-nums' }}>
               {fmtTime(startMin)} – {fmtTime(startMin + duration)}
-              <span style={{ color: 'var(--ink-4)', marginLeft: 8 }}>· {fmtDuration(duration)}</span>
+              <span style={{ color: 'var(--ink-4)', marginLeft: 6 }}>· {fmtDuration(duration)}</span>
             </div>
           </div>
+          {/* Edit selected lib task */}
+          {pickedLib && onEditLib && (
+            <button
+              onClick={() => onEditLib(pickedLib)}
+              style={{
+                flex: 'none', display: 'flex', alignItems: 'center', gap: 4,
+                padding: '6px 10px', borderRadius: 999,
+                background: 'var(--bg-3)', border: '.5px solid var(--line-2)',
+                color: 'var(--ink-3)', fontSize: 11, fontFamily: 'var(--serif)',
+              }}
+            >✎</button>
+          )}
         </div>
 
-        {/* Task picker */}
-        <div style={{ fontSize: 10.5, color: 'var(--ink-3)', letterSpacing: '.14em', textTransform: 'uppercase', margin: '4px 2px 8px' }}>Task</div>
-        <div style={{ display: 'flex', gap: 6, overflowX: 'auto', paddingBottom: 8, marginBottom: 4 }} className="cat-tabs-inline">
-          <button className={`cat-tab ${filter === 'all' ? 'active' : ''}`} onClick={() => setFilter('all')}>
-            <span style={{ fontFamily: 'var(--serif)' }}>All</span>
-          </button>
-          {CATEGORIES.map(c => (
-            <button key={c.id} className={`cat-tab ${filter === c.id ? 'active' : ''}`} onClick={() => setFilter(c.id)}>
-              <span className="dot" style={{ background: c.c1 }} />
-              <span>{c.name}</span>
-            </button>
-          ))}
-        </div>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(76px, 1fr))', gap: 8, paddingBottom: 12 }}>
-          {filtered.map(t => {
-            const c   = CAT_BY_ID[t.categoryId];
+        {/* Search */}
+        <input
+          type="search"
+          placeholder="Tìm task..."
+          value={search}
+          onChange={e => setSearch(e.target.value)}
+          style={{
+            width: '100%', marginBottom: 8,
+            background: 'var(--bg-2)', border: '.5px solid var(--line-1)', borderRadius: 10,
+            padding: '8px 12px', color: 'var(--ink-1)',
+            fontFamily: 'var(--serif)', fontSize: 13, outline: 'none',
+          }}
+        />
+
+        {/* Task picker — single horizontal row */}
+        <div style={{ fontSize: 10, color: 'var(--ink-4)', letterSpacing: '.14em', textTransform: 'uppercase', marginBottom: 6 }}>Task</div>
+        <div ref={taskRef} className="h-scroll" style={{ display: 'flex', gap: 7, overflowX: 'auto', paddingBottom: 6 }} {...taskDrag}>
+          {filteredLib.map(t => {
+            const c    = CAT_BY_ID[t.categoryId];
             const isOn = picked === t.id;
             return (
               <button key={t.id} onClick={() => setPicked(t.id)} style={{
-                display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6,
-                padding: '10px 4px',
+                display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 5,
+                padding: '8px 6px', minWidth: 58, flex: 'none',
                 background: isOn ? 'var(--bg-3)' : 'var(--bg-2)',
                 border: `.5px solid ${isOn ? 'var(--gold)' : 'var(--line-1)'}`,
                 borderRadius: 12, transition: 'all .15s',
               }}>
                 <span style={{
-                  width: 30, height: 30, borderRadius: '50%',
+                  width: 28, height: 28, borderRadius: '50%',
                   background: `radial-gradient(circle at 32% 30%, ${c.c1}, ${c.c2})`,
                   display: 'flex', alignItems: 'center', justifyContent: 'center',
-                  fontFamily: 'var(--serif)', fontSize: 14, color: 'oklch(98% 0.01 80)',
+                  fontSize: 13, color: 'oklch(98% 0.01 80)',
                   boxShadow: 'inset 0 1px 0 oklch(96% 0.02 80 / .25)',
                 }}>{t.icon}</span>
-                <span style={{ fontFamily: 'var(--serif)', fontSize: 11, color: 'var(--ink-2)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '100%' }}>
+                <span style={{ fontFamily: 'var(--serif)', fontSize: 10, color: isOn ? 'var(--ink-1)' : 'var(--ink-3)', whiteSpace: 'nowrap' }}>
                   {t.name}
                 </span>
               </button>
             );
           })}
-          <button onClick={onCreateLib} style={{
-            display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6,
-            padding: '10px 4px', background: 'transparent',
-            border: '.5px dashed var(--line-2)', borderRadius: 12,
-            color: 'var(--ink-3)', fontFamily: 'var(--serif)',
-          }}>
-            <span style={{ fontSize: 18, lineHeight: '30px' }}>＋</span>
-            <span style={{ fontSize: 11 }}>Tạo mới</span>
-          </button>
+          {!search && (
+            <button onClick={onCreateLib} style={{
+              display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 5,
+              padding: '8px 6px', minWidth: 52, flex: 'none',
+              background: 'transparent', border: '.5px dashed var(--line-2)', borderRadius: 12,
+              color: 'var(--ink-4)',
+            }}>
+              <span style={{ fontSize: 16, lineHeight: '28px' }}>＋</span>
+              <span style={{ fontFamily: 'var(--serif)', fontSize: 10 }}>Tạo mới</span>
+            </button>
+          )}
+          {filteredLib.length === 0 && (
+            <div style={{ color: 'var(--ink-4)', fontFamily: 'var(--serif)', fontSize: 13, fontStyle: 'italic', padding: '10px 4px' }}>
+              Không tìm thấy task
+            </div>
+          )}
         </div>
 
         {/* Duration */}
-        <div style={{ fontSize: 10.5, color: 'var(--ink-3)', letterSpacing: '.14em', textTransform: 'uppercase', margin: '14px 2px 8px' }}>Thời lượng</div>
-        <div className="dur-chips">
+        <div style={{ fontSize: 10, color: 'var(--ink-4)', letterSpacing: '.14em', textTransform: 'uppercase', margin: '14px 0 6px' }}>Thời lượng</div>
+        <div ref={durRef} className="h-scroll" style={{ display: 'flex', gap: 6, overflowX: 'auto', paddingBottom: 6 }} {...durDrag}>
           {DURATIONS.map(d => (
-            <button key={d} className={`chip ${duration === d ? 'active' : ''}`} onClick={() => setDuration(d)}>
+            <button key={d} className={`chip ${duration === d ? 'active' : ''}`} onClick={() => setDuration(d)} style={{ flex: 'none' }}>
               {fmtDuration(d)}
             </button>
           ))}
         </div>
 
         {/* Start time */}
-        <div style={{ fontSize: 10.5, color: 'var(--ink-3)', letterSpacing: '.14em', textTransform: 'uppercase', margin: '18px 2px 8px' }}>Bắt đầu</div>
+        <div style={{ fontSize: 10, color: 'var(--ink-4)', letterSpacing: '.14em', textTransform: 'uppercase', margin: '14px 0 6px' }}>Bắt đầu</div>
         <TimeStepper value={startMin} onChange={setStartMin} minBound={bucket.startHour * 60} maxBound={bucket.endHour * 60 - 15} />
 
         <div className="btn-bar">
@@ -147,15 +191,22 @@ export function ComposeTaskSheet({ bucketId, library, suggestedStart, preselectI
   );
 }
 
-// ── Create task ────────────────────────────────────────────────
-export function CreateTaskSheet({ onClose, onSave }) {
-  const [name, setName]   = useState('');
-  const [icon, setIcon]   = useState('◯');
-  const [catId, setCatId] = useState('work');
+// ── Create / Edit lib task ─────────────────────────────────────
+export function CreateTaskSheet({ onClose, onSave, onUpdate, onDelete, initialValues }) {
+  const [name, setName]   = useState(initialValues?.name         || '');
+  const [icon, setIcon]   = useState(initialValues?.icon         || '◯');
+  const [catId, setCatId] = useState(initialValues?.categoryId   || 'work');
+  const isEdit = !!initialValues;
   const ICONS = ['◯', '✦', '◇', '✉', '☱', '➶', '☯', '◍', '冊', '筆', '☏', '盃', '☾', '➴', '✎', '♪', '◐', '☘'];
 
+  const handleSave = () => {
+    const libTask = { id: initialValues?.id || 't_' + newId(), name: name.trim(), icon, categoryId: catId };
+    if (isEdit) onUpdate?.(libTask);
+    else        onSave?.(libTask);
+  };
+
   return (
-    <Sheet title="Tạo task" sub="NEW TASK" onClose={onClose}>
+    <Sheet title={isEdit ? 'Sửa task' : 'Tạo task'} sub={isEdit ? 'EDIT TASK' : 'NEW TASK'} onClose={onClose}>
       <div className="sheet-body">
         <div className="field">
           <label>Tên</label>
@@ -184,11 +235,14 @@ export function CreateTaskSheet({ onClose, onSave }) {
           </div>
         </div>
         <div className="btn-bar">
+          {isEdit && onDelete && (
+            <button className="btn btn-danger" onClick={onDelete}>Xóa</button>
+          )}
           <button className="btn btn-ghost" onClick={onClose}>Hủy</button>
           <button className="btn btn-primary" disabled={!name.trim()}
             style={{ opacity: name.trim() ? 1 : 0.4 }}
-            onClick={() => onSave({ id: 't_' + newId(), name: name.trim(), icon, categoryId: catId })}>
-            Lưu
+            onClick={handleSave}>
+            {isEdit ? 'Cập nhật' : 'Lưu'}
           </button>
         </div>
       </div>
@@ -197,11 +251,12 @@ export function CreateTaskSheet({ onClose, onSave }) {
 }
 
 // ── Edit task instance ─────────────────────────────────────────
-export function EditTaskSheet({ instance, lib, onClose, onUpdate, onDelete }) {
+export function EditTaskSheet({ instance, lib, onClose, onUpdate, onDelete, onDuplicate }) {
   const cat = CAT_BY_ID[lib.categoryId];
   const [duration, setDuration] = useState(instance.duration);
   const [startMin, setStartMin] = useState(instance.startMin);
-  const DURATIONS = [15, 30, 45, 60, 75, 90, 120];
+  const DURATIONS = [15, 30, 45, 60, 75, 90, 120, 150, 180, 240];
+  const [durRef, durDrag] = useHDragScroll();
 
   return (
     <Sheet title={lib.name} sub={`EDIT · ${cat.name.toUpperCase()}`} onClose={onClose}>
@@ -220,9 +275,9 @@ export function EditTaskSheet({ instance, lib, onClose, onUpdate, onDelete }) {
         </div>
         <div className="field">
           <label>Thời lượng</label>
-          <div className="dur-chips">
+          <div ref={durRef} className="h-scroll" style={{ display: 'flex', gap: 6, overflowX: 'auto', paddingBottom: 6 }} {...durDrag}>
             {DURATIONS.map(d => (
-              <button key={d} className={`chip ${duration === d ? 'active' : ''}`} onClick={() => setDuration(d)}>
+              <button key={d} className={`chip ${duration === d ? 'active' : ''}`} onClick={() => setDuration(d)} style={{ flex: 'none' }}>
                 {fmtDuration(d)}
               </button>
             ))}
@@ -241,6 +296,16 @@ export function EditTaskSheet({ instance, lib, onClose, onUpdate, onDelete }) {
               Xóa
             </span>
           </button>
+          {onDuplicate && (
+            <button className="btn btn-ghost" onClick={onDuplicate}
+              style={{ flex: 'none', padding: '14px 16px' }}
+              title="Sao chép">
+              <svg width="15" height="15" viewBox="0 0 15 15">
+                <rect x="4" y="1" width="9" height="9" rx="2" stroke="currentColor" strokeWidth="1.2" fill="none"/>
+                <rect x="1" y="5" width="9" height="9" rx="2" stroke="currentColor" strokeWidth="1.2" fill="none" strokeDasharray="2 1"/>
+              </svg>
+            </button>
+          )}
           <button className="btn btn-primary"
             onClick={() => onUpdate({ ...instance, duration, startMin })}>Lưu</button>
         </div>
@@ -249,20 +314,83 @@ export function EditTaskSheet({ instance, lib, onClose, onUpdate, onDelete }) {
   );
 }
 
-// ── Time stepper (15-min snap) ─────────────────────────────────
+// ── Time input (replaces 15-min stepper) ──────────────────────
 export function TimeStepper({ value, onChange, minBound = 0, maxBound = 24 * 60 - 15 }) {
-  const dec = () => onChange(Math.max(minBound, snap15(value - 15)));
-  const inc = () => onChange(Math.min(maxBound, snap15(value + 15)));
+  const hh = String(Math.floor(value / 60) % 24).padStart(2, '0');
+  const mm = String(value % 60).padStart(2, '0');
+  const handleChange = (e) => {
+    if (!e.target.value) return;
+    const [h, m] = e.target.value.split(':').map(Number);
+    const snapped = snap15(h * 60 + m);
+    onChange(Math.max(minBound, Math.min(maxBound, snapped)));
+  };
+  return (
+    <input
+      type="time"
+      value={`${hh}:${mm}`}
+      onChange={handleChange}
+      style={{
+        width: '100%', textAlign: 'center',
+        background: 'var(--bg-2)',
+        border: '.5px solid var(--line-1)',
+        borderRadius: 12,
+        padding: '10px 14px',
+        color: 'var(--ink-1)',
+        outline: 'none',
+        fontFamily: 'var(--mono)',
+        fontSize: 22,
+        letterSpacing: '.04em',
+        fontVariantNumeric: 'tabular-nums',
+        cursor: 'pointer',
+      }}
+    />
+  );
+}
+
+// ── Stats section ──────────────────────────────────────────────
+export function StatsSection({ tasks, library }) {
+  const catTime = {};
+  for (const t of tasks) {
+    const lib = library.find(l => l.id === t.taskId);
+    if (!lib) continue;
+    catTime[lib.categoryId] = (catTime[lib.categoryId] || 0) + t.duration;
+  }
+  const total = Object.values(catTime).reduce((a, b) => a + b, 0);
+  if (!total) return null;
+
+  const entries = Object.entries(catTime).sort((a, b) => b[1] - a[1]);
+
   return (
     <div style={{
-      display: 'flex', alignItems: 'center', gap: 12, justifyContent: 'space-between',
-      background: 'var(--bg-2)', border: '.5px solid var(--line-1)', borderRadius: 12, padding: '8px 12px',
+      margin: '0 14px 14px',
+      padding: '12px 14px',
+      background: 'var(--bg-2)',
+      border: '.5px solid var(--line-1)',
+      borderRadius: 16,
     }}>
-      <button className="icon-btn" onClick={dec} style={{ width: 32, height: 32, fontSize: 18 }}>−</button>
-      <div style={{ flex: 1, textAlign: 'center', fontFamily: 'var(--mono)', fontSize: 22, color: 'var(--ink-1)', fontVariantNumeric: 'tabular-nums', letterSpacing: '.04em' }}>
-        {fmtTime(value)}
+      <div style={{ fontFamily: 'var(--serif)', fontSize: 10, color: 'var(--ink-4)', letterSpacing: '.18em', textTransform: 'uppercase', marginBottom: 10 }}>
+        Stats · 統計
       </div>
-      <button className="icon-btn" onClick={inc} style={{ width: 32, height: 32, fontSize: 18 }}>+</button>
+      {entries.map(([catId, mins]) => {
+        const cat = CAT_BY_ID[catId];
+        const pct = mins / total;
+        return (
+          <div key={catId} style={{ marginBottom: 8 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
+              <span style={{ color: 'var(--ink-2)', fontFamily: 'var(--serif)', fontSize: 12 }}>
+                {cat.name}
+                <span style={{ color: 'var(--ink-4)', fontSize: 10, marginLeft: 5 }}>{cat.ja}</span>
+              </span>
+              <span style={{ color: 'var(--ink-3)', fontFamily: 'var(--mono)', fontSize: 10, fontVariantNumeric: 'tabular-nums' }}>
+                {fmtDuration(mins)}
+              </span>
+            </div>
+            <div style={{ height: 4, borderRadius: 99, background: 'var(--bg-4)', overflow: 'hidden' }}>
+              <div style={{ height: '100%', width: `${pct * 100}%`, background: cat.c1, borderRadius: 99, transition: 'width .3s' }} />
+            </div>
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -357,7 +485,7 @@ export function SettingsSheet({ tweaks, setTweak, onClose, onReset }) {
         </div>
 
         <div style={{ textAlign: 'center', color: 'var(--ink-4)', fontFamily: 'var(--serif)', fontStyle: 'italic', fontSize: 12, padding: '16px 0 8px' }}>
-          ぶくぶく · v3
+          ぶくぶく · v4
         </div>
       </div>
     </Sheet>
