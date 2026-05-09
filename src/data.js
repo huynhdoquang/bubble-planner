@@ -1,5 +1,5 @@
 // data.js — categories, task library, seed day, helpers
-// Schema v3: day: { date, tasks: [{id, taskId, startMin, duration}], memo: {mood, text} }
+// Schema v4: { days: { [date]: { date, tasks, memo } }, currentDate, library }
 
 export const CATEGORIES = [
   { id: 'work',    name: 'Work',    ja: '仕事', c1: 'var(--c-work)',    c2: 'var(--c-work-2)' },
@@ -65,7 +65,8 @@ export const BUCKETS = [
   { id: 'evening',   name: 'Tối',    ja: 'YORU',  startHour: 18, endHour: 24 },
 ];
 
-export const STORAGE_KEY = 'bubble_planner_v3';
+export const STORAGE_KEY    = 'bubble_planner_v4';
+export const STORAGE_KEY_V3 = 'bubble_planner_v3';
 
 export const fmtTime = (mins) => {
   const m = ((mins % (24*60)) + 24*60) % (24*60);
@@ -82,3 +83,16 @@ export const fmtDuration = (mins) => {
 export const snap15 = (m) => Math.round(m/15)*15;
 
 export const newId = () => 'x' + Math.random().toString(36).slice(2, 9);
+
+export const todayStr = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+};
+
+export const addDays = (dateStr, n) => {
+  const [y, mo, dy] = dateStr.split('-').map(Number);
+  const d = new Date(y, mo - 1, dy + n);
+  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+};
+
+export const emptyDay = (date) => ({ date, tasks: [], memo: { mood: '', text: '' } });
