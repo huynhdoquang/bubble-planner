@@ -1,20 +1,26 @@
 // Screens.jsx — Compose, Create, Edit, Settings, DailyMemo, Stats
 
 import { useState, useRef } from 'react';
-import { CATEGORIES, CAT_BY_ID, BUCKETS, fmtTime, fmtDuration, snap15, newId } from '../data.js';
+import { CATEGORIES, CAT_BY_ID, COLOR_SWATCHES, BUCKETS, fmtTime, fmtDuration, snap15, newId } from '../data.js';
 
 function useHDragScroll() {
   const ref  = useRef(null);
   const drag = useRef(null);
   const on = {
     onPointerDown: (e) => {
-      if (e.target.closest('button')) return;
-      drag.current = { startX: e.clientX, startLeft: ref.current.scrollLeft };
-      e.currentTarget.setPointerCapture(e.pointerId);
+      // Always track start — capture happens lazily after threshold so button clicks still fire
+      drag.current = { startX: e.clientX, startLeft: ref.current.scrollLeft, pointerId: e.pointerId, captured: false };
     },
     onPointerMove: (e) => {
-      if (!drag.current) return;
-      ref.current.scrollLeft = drag.current.startLeft - (e.clientX - drag.current.startX);
+      if (!drag.current || drag.current.pointerId !== e.pointerId) return;
+      const dx = e.clientX - drag.current.startX;
+      if (!drag.current.captured && Math.abs(dx) > 5) {
+        try { e.currentTarget.setPointerCapture(e.pointerId); } catch {}
+        drag.current.captured = true;
+      }
+      if (drag.current.captured) {
+        ref.current.scrollLeft = drag.current.startLeft - dx;
+      }
     },
     onPointerUp:     () => { drag.current = null; },
     onPointerCancel: () => { drag.current = null; },
@@ -42,7 +48,8 @@ function Sheet({ title, sub, onClose, children, full }) {
 }
 
 // ── Compose (single screen: pick + duration + start) ──────────
-export function ComposeTaskSheet({ bucketId, library, suggestedStart, preselectId, onClose, onAdd, onCreateLib, onEditLib }) {
+export function ComposeTaskSheet({ bucketId, library, catById: catByIdProp, suggestedStart, preselectId, onClose, onAdd, onCreateLib, onEditLib }) {
+  const catById = catByIdProp || CAT_BY_ID;
   const bucket = BUCKETS.find(b => b.id === bucketId);
   const [picked, setPicked]     = useState(preselectId || null);
   const [duration, setDuration] = useState(45);
@@ -59,8 +66,17 @@ export function ComposeTaskSheet({ bucketId, library, suggestedStart, preselectI
     : library;
 
   const pickedLib = picked ? library.find(l => l.id === picked) : null;
-  const cat       = pickedLib ? CAT_BY_ID[pickedLib.categoryId] : null;
+  const cat       = pickedLib ? catById[pickedLib.categoryId] : null;
+  const maxEnd    = bucket.endHour * 60;
   const DURATIONS = [15, 30, 45, 60, 90, 120, 150, 180, 240];
+
+  const handleDurationChange = (d) => {
+    // Shift startMin earlier if needed so task fits within bucket
+    if (startMin + d > maxEnd) {
+      setStartMin(snap15(Math.max(bucket.startHour * 60, maxEnd - d)));
+    }
+    setDuration(d);
+  };
 
   return (
     <Sheet title={`Thêm vào ${bucket.name}`} sub={`NEW · ${bucket.ja}`} onClose={onClose}>
@@ -123,7 +139,7 @@ export function ComposeTaskSheet({ bucketId, library, suggestedStart, preselectI
         <div style={{ fontSize: 10, color: 'var(--ink-4)', letterSpacing: '.14em', textTransform: 'uppercase', marginBottom: 6 }}>Task</div>
         <div ref={taskRef} className="h-scroll" style={{ display: 'flex', gap: 7, overflowX: 'auto', paddingBottom: 6 }} {...taskDrag}>
           {filteredLib.map(t => {
-            const c    = CAT_BY_ID[t.categoryId];
+            const c    = catById[t.categoryId] || CAT_BY_ID[t.categoryId] || {};
             const isOn = picked === t.id;
             return (
               <button key={t.id} onClick={() => setPicked(t.id)} style={{
@@ -168,7 +184,7 @@ export function ComposeTaskSheet({ bucketId, library, suggestedStart, preselectI
         <div style={{ fontSize: 10, color: 'var(--ink-4)', letterSpacing: '.14em', textTransform: 'uppercase', margin: '14px 0 6px' }}>Thời lượng</div>
         <div ref={durRef} className="h-scroll" style={{ display: 'flex', gap: 6, overflowX: 'auto', paddingBottom: 6 }} {...durDrag}>
           {DURATIONS.map(d => (
-            <button key={d} className={`chip ${duration === d ? 'active' : ''}`} onClick={() => setDuration(d)} style={{ flex: 'none' }}>
+            <button key={d} className={`chip ${duration === d ? 'active' : ''}`} onClick={() => handleDurationChange(d)} style={{ flex: 'none' }}>
               {fmtDuration(d)}
             </button>
           ))}
@@ -176,7 +192,7 @@ export function ComposeTaskSheet({ bucketId, library, suggestedStart, preselectI
 
         {/* Start time */}
         <div style={{ fontSize: 10, color: 'var(--ink-4)', letterSpacing: '.14em', textTransform: 'uppercase', margin: '14px 0 6px' }}>Bắt đầu</div>
-        <TimeStepper value={startMin} onChange={setStartMin} minBound={bucket.startHour * 60} maxBound={bucket.endHour * 60 - 15} />
+        <TimeStepper value={startMin} onChange={setStartMin} minBound={bucket.startHour * 60} maxBound={maxEnd - duration} />
 
         <div className="btn-bar">
           <button className="btn btn-ghost" onClick={onClose}>Hủy</button>
@@ -192,12 +208,17 @@ export function ComposeTaskSheet({ bucketId, library, suggestedStart, preselectI
 }
 
 // ── Create / Edit lib task ─────────────────────────────────────
-export function CreateTaskSheet({ onClose, onSave, onUpdate, onDelete, initialValues }) {
+export function CreateTaskSheet({ onClose, onSave, onUpdate, onDelete, initialValues, categories: categoriesProp }) {
+  const categories = categoriesProp || CATEGORIES;
   const [name, setName]   = useState(initialValues?.name         || '');
   const [icon, setIcon]   = useState(initialValues?.icon         || '◯');
-  const [catId, setCatId] = useState(initialValues?.categoryId   || 'work');
+  const [catId, setCatId] = useState(initialValues?.categoryId   || (categories[0]?.id || 'work'));
   const isEdit = !!initialValues;
-  const ICONS = ['◯', '✦', '◇', '✉', '☱', '➶', '☯', '◍', '冊', '筆', '☏', '盃', '☾', '➴', '✎', '♪', '◐', '☘'];
+  const ICONS = [
+    '🏃','🧘','🍜','🍱','☕','😴','📖','✍️','🎵','🎨',
+    '💻','📧','👥','📞','🚶','🏋️','🎯','🧠','💡','🌿',
+    '🔥','⚡','🎬','🛒','✈️','🏠','🎮','📝','🩺','🌙',
+  ];
 
   const handleSave = () => {
     const libTask = { id: initialValues?.id || 't_' + newId(), name: name.trim(), icon, categoryId: catId };
@@ -226,7 +247,7 @@ export function CreateTaskSheet({ onClose, onSave, onUpdate, onDelete, initialVa
         <div className="field">
           <label>Category</label>
           <div className="dur-chips">
-            {CATEGORIES.map(c => (
+            {categories.map(c => (
               <button key={c.id} className={`chip ${catId === c.id ? 'active' : ''}`} onClick={() => setCatId(c.id)}>
                 <span style={{ display: 'inline-block', width: 7, height: 7, borderRadius: '50%', background: c.c1, marginRight: 6, verticalAlign: 'middle' }} />
                 {c.name}
@@ -251,12 +272,24 @@ export function CreateTaskSheet({ onClose, onSave, onUpdate, onDelete, initialVa
 }
 
 // ── Edit task instance ─────────────────────────────────────────
-export function EditTaskSheet({ instance, lib, onClose, onUpdate, onDelete, onDuplicate }) {
-  const cat = CAT_BY_ID[lib.categoryId];
+export function EditTaskSheet({ instance, lib, catById: catByIdProp, onClose, onUpdate, onDelete, onDuplicate }) {
+  const catById = catByIdProp || CAT_BY_ID;
+  const cat = catById[lib.categoryId] || {};
   const [duration, setDuration] = useState(instance.duration);
   const [startMin, setStartMin] = useState(instance.startMin);
   const DURATIONS = [15, 30, 45, 60, 75, 90, 120, 150, 180, 240];
   const [durRef, durDrag] = useHDragScroll();
+
+  const taskBucket = BUCKETS.find(b => b.startHour * 60 <= instance.startMin && instance.startMin < b.endHour * 60);
+  const maxEnd  = taskBucket ? taskBucket.endHour * 60 : 24 * 60;
+  const minStart = taskBucket ? taskBucket.startHour * 60 : 0;
+
+  const handleDurationChange = (d) => {
+    if (startMin + d > maxEnd) {
+      setStartMin(snap15(Math.max(minStart, maxEnd - d)));
+    }
+    setDuration(d);
+  };
 
   return (
     <Sheet title={lib.name} sub={`EDIT · ${cat.name.toUpperCase()}`} onClose={onClose}>
@@ -277,7 +310,7 @@ export function EditTaskSheet({ instance, lib, onClose, onUpdate, onDelete, onDu
           <label>Thời lượng</label>
           <div ref={durRef} className="h-scroll" style={{ display: 'flex', gap: 6, overflowX: 'auto', paddingBottom: 6 }} {...durDrag}>
             {DURATIONS.map(d => (
-              <button key={d} className={`chip ${duration === d ? 'active' : ''}`} onClick={() => setDuration(d)} style={{ flex: 'none' }}>
+              <button key={d} className={`chip ${duration === d ? 'active' : ''}`} onClick={() => handleDurationChange(d)} style={{ flex: 'none' }}>
                 {fmtDuration(d)}
               </button>
             ))}
@@ -285,7 +318,7 @@ export function EditTaskSheet({ instance, lib, onClose, onUpdate, onDelete, onDu
         </div>
         <div className="field">
           <label>Bắt đầu</label>
-          <TimeStepper value={startMin} onChange={setStartMin} />
+          <TimeStepper value={startMin} onChange={setStartMin} minBound={minStart} maxBound={maxEnd - duration} />
         </div>
         <div className="btn-bar">
           <button className="btn btn-danger" onClick={onDelete}>
@@ -348,7 +381,8 @@ export function TimeStepper({ value, onChange, minBound = 0, maxBound = 24 * 60 
 }
 
 // ── Stats section ──────────────────────────────────────────────
-export function StatsSection({ tasks, library }) {
+export function StatsSection({ tasks, library, catById: catByIdProp }) {
+  const catById = catByIdProp || CAT_BY_ID;
   const catTime = {};
   for (const t of tasks) {
     const lib = library.find(l => l.id === t.taskId);
@@ -372,7 +406,7 @@ export function StatsSection({ tasks, library }) {
         Stats · 統計
       </div>
       {entries.map(([catId, mins]) => {
-        const cat = CAT_BY_ID[catId];
+        const cat = catById[catId] || {};
         const pct = mins / total;
         return (
           <div key={catId} style={{ marginBottom: 8 }}>
@@ -396,7 +430,9 @@ export function StatsSection({ tasks, library }) {
 }
 
 // ── Settings ───────────────────────────────────────────────────
-export function SettingsSheet({ tweaks, setTweak, onClose, onReset }) {
+export function SettingsSheet({ tweaks, setTweak, onClose, onReset, library, onEditLib, onCreateLib, onDeleteLib, categories: categoriesProp, catById: catByIdProp, onEditCategory, onCreateCategory, onDeleteCategory }) {
+  const categories = categoriesProp || CATEGORIES;
+  const catById    = catByIdProp    || CAT_BY_ID;
   return (
     <Sheet title="Cài đặt" sub="SETTINGS" onClose={onClose} full>
       <div className="sheet-body">
@@ -458,20 +494,82 @@ export function SettingsSheet({ tweaks, setTweak, onClose, onReset }) {
           </div>
         </div>
 
-        <div style={{ fontFamily: 'var(--serif)', fontSize: 12, color: 'var(--ink-3)', letterSpacing: '.14em', textTransform: 'uppercase', margin: '14px 4px 8px' }}>Categories</div>
-        <div className="settings-group">
-          {CATEGORIES.map(c => (
+        {/* Category management */}
+        <div style={{ fontFamily: 'var(--serif)', fontSize: 12, color: 'var(--ink-3)', letterSpacing: '.14em', textTransform: 'uppercase', margin: '14px 4px 8px' }}>Categories · カテゴリ</div>
+        <div className="settings-group" style={{ marginBottom: 10 }}>
+          {categories.map(c => (
             <div key={c.id} className="settings-row">
               <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                <span style={{ width: 22, height: 22, borderRadius: '50%', background: `radial-gradient(circle at 32% 30%, ${c.c1}, ${c.c2})`, border: '.5px solid oklch(96% 0.02 80 / 0.18)', display: 'block' }} />
+                <span style={{
+                  width: 26, height: 26, borderRadius: '50%', flex: 'none',
+                  background: `radial-gradient(circle at 32% 30%, ${c.c1}, ${c.c2})`,
+                  border: '.5px solid oklch(96% 0.02 80 / 0.18)',
+                  display: 'flex', alignItems: 'center', justifyContent: 'center',
+                  fontFamily: 'var(--serif)', fontSize: 11, color: 'oklch(90% 0.01 80)',
+                }}>{c.ja}</span>
                 <div>
                   <div className="lbl">{c.name}</div>
-                  <div className="sub">{c.ja}</div>
                 </div>
+              </div>
+              <div style={{ display: 'flex', gap: 4 }}>
+                <button className="icon-btn" onClick={() => onEditCategory?.(c)}
+                  style={{ width: 28, height: 28, fontSize: 13 }}>✎</button>
+                <button className="icon-btn" onClick={() => onDeleteCategory?.(c.id)}
+                  style={{ width: 28, height: 28, fontSize: 12, color: 'oklch(67% 0.13 25)' }}>✕</button>
               </div>
             </div>
           ))}
         </div>
+        <button className="settings-row" style={{ width: '100%', textAlign: 'left', background: 'var(--bg-2)', border: '.5px solid var(--line-1)', borderRadius: 16, marginBottom: 14 }}
+          onClick={onCreateCategory}>
+          <div className="lbl">Thêm category</div>
+          <div className="val">＋</div>
+        </button>
+
+        {/* Library management */}
+        {library && (
+          <>
+            <div style={{ fontFamily: 'var(--serif)', fontSize: 12, color: 'var(--ink-3)', letterSpacing: '.14em', textTransform: 'uppercase', margin: '14px 4px 8px' }}>Task preset</div>
+            {categories.map(cat => {
+              const items = library.filter(t => t.categoryId === cat.id);
+              if (items.length === 0) return null;
+              return (
+                <div key={cat.id} className="settings-group" style={{ marginBottom: 10 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 14px 6px', borderBottom: '.5px solid var(--line-1)' }}>
+                    <span style={{ width: 10, height: 10, borderRadius: '50%', background: cat.c1, flex: 'none' }} />
+                    <span style={{ fontFamily: 'var(--serif)', fontSize: 11, color: 'var(--ink-3)', letterSpacing: '.1em' }}>{cat.name}</span>
+                    <span style={{ fontSize: 10, color: 'var(--ink-4)', marginLeft: 2 }}>{cat.ja}</span>
+                  </div>
+                  {items.map(t => (
+                    <div key={t.id} className="settings-row">
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                        <span style={{
+                          width: 28, height: 28, borderRadius: '50%', flex: 'none',
+                          background: `radial-gradient(circle at 32% 30%, ${cat.c1}, ${cat.c2})`,
+                          border: '.5px solid oklch(96% 0.02 80 / 0.18)',
+                          display: 'flex', alignItems: 'center', justifyContent: 'center',
+                          fontSize: 14, color: 'oklch(98% 0.01 80)',
+                        }}>{t.icon}</span>
+                        <div className="lbl">{t.name}</div>
+                      </div>
+                      <div style={{ display: 'flex', gap: 4 }}>
+                        <button className="icon-btn" onClick={() => onEditLib?.(t)}
+                          style={{ width: 28, height: 28, fontSize: 13 }}>✎</button>
+                        <button className="icon-btn" onClick={() => onDeleteLib?.(t.id)}
+                          style={{ width: 28, height: 28, fontSize: 12, color: 'oklch(67% 0.13 25)' }}>✕</button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              );
+            })}
+            <button className="settings-row" style={{ width: '100%', textAlign: 'left', background: 'var(--bg-2)', border: '.5px solid var(--line-1)', borderRadius: 16, marginBottom: 14 }}
+              onClick={onCreateLib}>
+              <div className="lbl">Thêm task mới</div>
+              <div className="val">＋</div>
+            </button>
+          </>
+        )}
 
         <div style={{ fontFamily: 'var(--serif)', fontSize: 12, color: 'var(--ink-3)', letterSpacing: '.14em', textTransform: 'uppercase', margin: '14px 4px 8px' }}>Dữ liệu</div>
         <div className="settings-group">
@@ -486,6 +584,97 @@ export function SettingsSheet({ tweaks, setTweak, onClose, onReset }) {
 
         <div style={{ textAlign: 'center', color: 'var(--ink-4)', fontFamily: 'var(--serif)', fontStyle: 'italic', fontSize: 12, padding: '16px 0 8px' }}>
           ぶくぶく · v4
+        </div>
+      </div>
+    </Sheet>
+  );
+}
+
+// ── Edit / Create category ─────────────────────────────────────
+export function EditCategorySheet({ category, onClose, onSave, onDelete }) {
+  const isEdit = !!category;
+  const [name, setName] = useState(category?.name || '');
+  const [ja,   setJa]   = useState(category?.ja   || '');
+  const [c1,   setC1]   = useState(category?.c1   || COLOR_SWATCHES[0].c1);
+  const [c2,   setC2]   = useState(category?.c2   || COLOR_SWATCHES[0].c2);
+
+  const selectSwatch = (sw) => { setC1(sw.c1); setC2(sw.c2); };
+  const isSelected   = (sw) => sw.c1 === c1 && sw.c2 === c2;
+
+  const handleSave = () => {
+    if (!name.trim()) return;
+    onSave({ ...(category || {}), name: name.trim(), ja: ja.trim(), c1, c2 });
+  };
+
+  return (
+    <Sheet title={isEdit ? 'Sửa category' : 'Thêm category'} sub={isEdit ? 'EDIT CAT' : 'NEW CAT'} onClose={onClose}>
+      <div className="sheet-body">
+
+        {/* Preview */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 14, padding: '4px 0 16px' }}>
+          <span style={{
+            width: 48, height: 48, borderRadius: '50%', flex: 'none',
+            background: `radial-gradient(circle at 32% 30%, ${c1}, ${c2})`,
+            border: '.5px solid oklch(96% 0.02 80 / 0.18)',
+            boxShadow: 'inset 0 1px 0 oklch(96% 0.02 80 / .25), 0 6px 16px rgba(0,0,0,.4)',
+            display: 'flex', alignItems: 'center', justifyContent: 'center',
+            fontFamily: 'var(--serif)', fontSize: 18, color: 'oklch(92% 0.01 80)',
+          }}>{ja || '?'}</span>
+          <div>
+            <div style={{ fontFamily: 'var(--serif)', fontSize: 17, color: name ? 'var(--ink-1)' : 'var(--ink-4)' }}>
+              {name || 'Tên category'}
+            </div>
+            <div style={{ fontSize: 10, color: 'var(--ink-4)', marginTop: 2, letterSpacing: '.08em' }}>
+              {ja ? ja + ' · ' : ''}{c1.slice(0, 22)}…
+            </div>
+          </div>
+        </div>
+
+        <div className="field">
+          <label>Tên</label>
+          <input value={name} onChange={e => setName(e.target.value)} placeholder="Vd. Học tập" />
+        </div>
+
+        <div className="field">
+          <label>Ký tự Nhật (1–4 ký)</label>
+          <input value={ja} onChange={e => setJa(e.target.value)} maxLength={4} placeholder="学" />
+        </div>
+
+        <div className="field">
+          <label>Màu — Nhật sắc</label>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, paddingTop: 4 }}>
+            {COLOR_SWATCHES.map((sw, i) => (
+              <button
+                key={i}
+                title={sw.name}
+                onClick={() => selectSwatch(sw)}
+                style={{
+                  width: 34, height: 34, borderRadius: '50%', flex: 'none', padding: 0,
+                  background: `radial-gradient(circle at 32% 30%, ${sw.c1}, ${sw.c2})`,
+                  border: isSelected(sw) ? '2.5px solid var(--gold)' : '.5px solid oklch(60% 0.02 60 / 0.3)',
+                  outline: isSelected(sw) ? '2px solid var(--gold)' : 'none',
+                  outlineOffset: 2,
+                  transition: 'outline .12s, border .12s',
+                }}
+              />
+            ))}
+          </div>
+          <div style={{ marginTop: 6, fontSize: 10, color: 'var(--ink-4)', fontFamily: 'var(--serif)', letterSpacing: '.06em' }}>
+            {COLOR_SWATCHES.find(sw => isSelected(sw))?.name || ''}
+          </div>
+        </div>
+
+        <div className="btn-bar">
+          {isEdit && onDelete && (
+            <button className="btn btn-danger" onClick={onDelete}>Xóa</button>
+          )}
+          <button className="btn btn-ghost" onClick={onClose}>Hủy</button>
+          <button className="btn btn-primary"
+            disabled={!name.trim()}
+            style={{ opacity: name.trim() ? 1 : 0.4 }}
+            onClick={handleSave}>
+            {isEdit ? 'Cập nhật' : 'Lưu'}
+          </button>
         </div>
       </div>
     </Sheet>

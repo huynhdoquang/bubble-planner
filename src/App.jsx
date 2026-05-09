@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import './styles.css';
 
 import {
-  BUCKETS, SEED_DAY, TASK_LIBRARY, STORAGE_KEY, STORAGE_KEY_V3,
+  BUCKETS, SEED_DAY, TASK_LIBRARY, CATEGORIES, STORAGE_KEY, STORAGE_KEY_V3,
   fmtTime, fmtDuration, snap15, newId,
   todayStr, addDays, emptyDay,
 } from './data.js';
@@ -10,7 +10,7 @@ import { Bucket } from './components/Bubbles.jsx';
 import { IOSDevice } from './components/IOSFrame.jsx';
 import { useTweaks } from './hooks/useTweaks.js';
 import {
-  ComposeTaskSheet, CreateTaskSheet, EditTaskSheet,
+  ComposeTaskSheet, CreateTaskSheet, EditTaskSheet, EditCategorySheet,
   SettingsSheet, DailyMemo, StatsSection,
 } from './components/Screens.jsx';
 
@@ -64,14 +64,43 @@ function App() {
   useEffect(() => saveState(state), [state]);
 
   const { days, currentDate, library } = state;
+  const categories = state.categories || CATEGORIES;
   const day = days[currentDate] || emptyDay(currentDate);
 
-  const setDay = (u) => setState(s => {
+  const catById = useMemo(
+    () => Object.fromEntries(categories.map(c => [c.id, c])),
+    [categories]
+  );
+
+  // Week strip — Mon..Sun containing currentDate
+  const weekDates = useMemo(() => {
+    const [y, m, d] = currentDate.split('-').map(Number);
+    const cur = new Date(y, m - 1, d);
+    const dow = cur.getDay(); // 0=Sun
+    const diffToMon = dow === 0 ? -6 : 1 - dow;
+    return Array.from({ length: 7 }, (_, i) => {
+      const dt = new Date(y, m - 1, d + diffToMon + i);
+      return `${dt.getFullYear()}-${String(dt.getMonth()+1).padStart(2,'0')}-${String(dt.getDate()).padStart(2,'0')}`;
+    });
+  }, [currentDate]);
+
+  // ISO week number for currentDate
+  const isoWeek = useMemo(() => {
+    const [y, m, d] = currentDate.split('-').map(Number);
+    const dt = new Date(y, m - 1, d);
+    dt.setDate(dt.getDate() - ((dt.getDay() + 6) % 7) + 3); // Thursday of ISO week
+    const jan1 = new Date(dt.getFullYear(), 0, 1);
+    return Math.round(((dt - jan1) / 86400000 + 1) / 7);
+  }, [currentDate]);
+
+
+  const setDay        = (u) => setState(s => {
     const cur = s.days[s.currentDate] || emptyDay(s.currentDate);
     return { ...s, days: { ...s.days, [s.currentDate]: typeof u === 'function' ? u(cur) : u } };
   });
-  const setLibrary = (u) => setState(s => ({ ...s, library: typeof u === 'function' ? u(s.library) : u }));
-  const navDate    = (n)  => setState(s => ({ ...s, currentDate: addDays(s.currentDate, n) }));
+  const setLibrary    = (u) => setState(s => ({ ...s, library:     typeof u === 'function' ? u(s.library)                      : u }));
+  const setCategories = (u) => setState(s => ({ ...s, categories: typeof u === 'function' ? u(s.categories || CATEGORIES) : u }));
+  const navDate       = (n) => setState(s => ({ ...s, currentDate: addDays(s.currentDate, n) }));
 
   const [modal, setModal] = useState(null);
   const [drag,  setDrag]  = useState(null);
@@ -161,8 +190,16 @@ function App() {
     return Math.min(cursor, endCap - durationMin);
   };
 
-  const onAddInstance    = (inst) => { setDay(d => ({ ...d, tasks: [...d.tasks, inst] })); setModal(null); };
-  const onUpdateInstance = (inst) => { setDay(d => ({ ...d, tasks: d.tasks.map(x => x.id === inst.id ? inst : x) })); setModal(null); };
+  // Cap task duration so it never overflows past the bucket's end hour
+  const capInst = (inst) => {
+    const b = BUCKETS.find(bk => bk.startHour * 60 <= inst.startMin && inst.startMin < bk.endHour * 60);
+    if (!b) return inst;
+    const maxDur = b.endHour * 60 - inst.startMin;
+    return maxDur < inst.duration ? { ...inst, duration: Math.max(15, snap15(maxDur)) } : inst;
+  };
+
+  const onAddInstance    = (inst) => { setDay(d => ({ ...d, tasks: [...d.tasks, capInst(inst)] })); setModal(null); };
+  const onUpdateInstance = (inst) => { setDay(d => ({ ...d, tasks: d.tasks.map(x => x.id === inst.id ? capInst(inst) : x) })); setModal(null); };
   const onDeleteInstance = (id)   => {
     const task = day.tasks.find(x => x.id === id);
     const lib  = library.find(l => l.id === task?.taskId);
@@ -190,6 +227,27 @@ function App() {
         ])
       ),
     }));
+  };
+
+  // Category CRUD — removing a category also removes its lib tasks and instances
+  const onAddCategory    = (cat) => setCategories(cs => [...cs, cat]);
+  const onUpdateCategory = (cat) => setCategories(cs => cs.map(c => c.id === cat.id ? cat : c));
+  const onDeleteCategory = (id) => {
+    setState(s => {
+      const lib      = s.library || [];
+      const libIds   = new Set(lib.filter(l => l.categoryId === id).map(l => l.id));
+      return {
+        ...s,
+        categories: (s.categories || CATEGORIES).filter(c => c.id !== id),
+        library:    lib.filter(l => l.categoryId !== id),
+        days: Object.fromEntries(
+          Object.entries(s.days).map(([date, d]) => [
+            date,
+            { ...d, tasks: d.tasks.filter(t => !libIds.has(t.taskId)) },
+          ])
+        ),
+      };
+    });
   };
 
   const setMood     = (m)    => setDay(d => ({ ...d, memo: { ...d.memo, mood: m } }));
@@ -357,6 +415,7 @@ function App() {
         onPointerCancel={onScrollPointerUp}
       >
         <div className="topbar">
+          {/* Left: date nav */}
           <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
             <button className="icon-btn" style={{ width: 32, height: 32, fontSize: 18 }}
               onClick={() => navDate(-1)} aria-label="Ngày trước">‹</button>
@@ -375,7 +434,34 @@ function App() {
             <button className="icon-btn" style={{ width: 32, height: 32, fontSize: 18 }}
               onClick={() => navDate(1)} aria-label="Ngày sau">›</button>
           </div>
+
+          {/* Center: week dots — display only, Mon→Sun */}
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 3, paddingBottom: 4 }}>
+            <span style={{ fontFamily: 'var(--mono)', fontSize: 8, color: 'var(--ink-4)', letterSpacing: '.06em' }}>W{isoWeek}</span>
+            <div className="week-dots">
+              {weekDates.map((dateStr, i) => {
+                const isCurrent = dateStr === currentDate;
+                const isTodayD  = dateStr === todayStr();
+                const isWeekend = i >= 5;
+                let cls = 'week-dot';
+                if (isCurrent) cls += ' wd-current';
+                else if (isTodayD) cls += ' wd-today';
+                if (isWeekend) cls += ' wd-weekend';
+                return <span key={i} className={cls} />;
+              })}
+            </div>
+          </div>
+
+          {/* Right: actions */}
           <div className="actions">
+            {!isToday && (
+              <button className="icon-btn"
+                onClick={() => setState(s => ({ ...s, currentDate: todayStr() }))}
+                aria-label="Về hôm nay"
+                style={{ fontSize: 11, fontFamily: 'var(--serif)', letterSpacing: '.06em', width: 42 }}>
+                今日
+              </button>
+            )}
             <button className="icon-btn" onClick={() => setModal({ kind: 'settings' })} aria-label="settings">
               <svg width="18" height="18" viewBox="0 0 18 18">
                 <circle cx="9" cy="9" r="2.2" fill="none" stroke="currentColor" strokeWidth="1.4"/>
@@ -390,6 +476,7 @@ function App() {
           <Bucket key={b.id} bucket={b}
             tasks={day.tasks}
             library={library}
+            catById={catById}
             ppm={t.ppm}
             shape={t.shape}
             showLabel={t.showLabel}
@@ -410,7 +497,7 @@ function App() {
           />
         ))}
 
-        <StatsSection tasks={day.tasks} library={library} />
+        <StatsSection tasks={day.tasks} library={library} catById={catById} />
 
         <DailyMemo memo={day.memo} onSetMood={setMood} onSetText={setMemoText} />
 
@@ -484,12 +571,17 @@ function App() {
               )}
               {drag.ghost && (
                 <div style={{
-                  position: 'absolute', top: -26, left: '50%', transform: 'translateX(-50%)',
-                  fontFamily: 'var(--mono)', fontSize: 10, color: 'var(--gold)',
-                  background: 'oklch(15% 0.012 55 / .7)', padding: '2px 6px', borderRadius: 4,
+                  position: 'absolute', top: -46, left: '50%', transform: 'translateX(-50%)',
+                  background: 'oklch(15% 0.012 55 / .80)', padding: '4px 8px', borderRadius: 6,
                   border: '.5px solid var(--gold)', whiteSpace: 'nowrap',
+                  display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1,
                 }}>
-                  {fmtTime(drag.ghost.startMin)} – {fmtTime(drag.ghost.startMin + drag.ghost.durationMin)}
+                  <div style={{ fontFamily: 'var(--serif)', fontSize: 10, color: 'var(--ink-2)', letterSpacing: '.04em' }}>
+                    {drag.libTask.icon} {drag.libTask.name}
+                  </div>
+                  <div style={{ fontFamily: 'var(--mono)', fontSize: 10, color: 'var(--gold)', fontVariantNumeric: 'tabular-nums' }}>
+                    {fmtTime(drag.ghost.startMin)} – {fmtTime(drag.ghost.startMin + drag.ghost.durationMin)}
+                  </div>
                 </div>
               )}
             </div>
@@ -502,6 +594,7 @@ function App() {
         <ComposeTaskSheet
           bucketId={modal.bucketId}
           library={library}
+          catById={catById}
           suggestedStart={modal.suggestedStart}
           preselectId={modal.preselectId}
           onClose={() => setModal(null)}
@@ -512,6 +605,7 @@ function App() {
       )}
       {modal?.kind === 'create' && (
         <CreateTaskSheet
+          categories={categories}
           onClose={() => setModal(modal._stash || null)}
           onSave={(libTask) => {
             setLibrary(L => [...L, libTask]);
@@ -524,6 +618,7 @@ function App() {
       {modal?.kind === 'editLib' && (
         <CreateTaskSheet
           initialValues={modal.libTask}
+          categories={categories}
           onClose={() => setModal(modal._stash || null)}
           onUpdate={(libTask) => {
             onUpdateLib(libTask);
@@ -541,6 +636,7 @@ function App() {
           <EditTaskSheet
             instance={modal.instance}
             lib={lib}
+            catById={catById}
             onClose={() => setModal(null)}
             onUpdate={onUpdateInstance}
             onDelete={() => onDeleteInstance(modal.instance.id)}
@@ -552,14 +648,47 @@ function App() {
         <SettingsSheet
           tweaks={t}
           setTweak={setTweak}
+          library={library}
+          categories={categories}
+          catById={catById}
+          onEditLib={(libTask) => setModal({ kind: 'editLib', libTask, _stash: { kind: 'settings' } })}
+          onCreateLib={() => setModal({ kind: 'create', _stash: { kind: 'settings' } })}
+          onDeleteLib={onDeleteLib}
+          onEditCategory={(cat) => setModal({ kind: 'editCat', category: cat, _stash: { kind: 'settings' } })}
+          onCreateCategory={() => setModal({ kind: 'createCat', _stash: { kind: 'settings' } })}
+          onDeleteCategory={onDeleteCategory}
           onClose={() => setModal(null)}
           onReset={() => {
             setState({
               days: { [SEED_DAY.date]: SEED_DAY },
               currentDate: SEED_DAY.date,
               library: TASK_LIBRARY,
+              categories: CATEGORIES,
             });
             setModal(null);
+          }}
+        />
+      )}
+      {modal?.kind === 'createCat' && (
+        <EditCategorySheet
+          onClose={() => setModal(modal._stash || null)}
+          onSave={(cat) => {
+            onAddCategory({ ...cat, id: 'c_' + newId() });
+            setModal(modal._stash || null);
+          }}
+        />
+      )}
+      {modal?.kind === 'editCat' && (
+        <EditCategorySheet
+          category={modal.category}
+          onClose={() => setModal(modal._stash || null)}
+          onSave={(cat) => {
+            onUpdateCategory(cat);
+            setModal(modal._stash || null);
+          }}
+          onDelete={() => {
+            onDeleteCategory(modal.category.id);
+            setModal(modal._stash || null);
           }}
         />
       )}
@@ -567,7 +696,21 @@ function App() {
   );
 }
 
+// True when running inside a Capacitor native shell (Android / iOS).
+// Safe to call even before Capacitor is installed — falls back to false.
+const isNative = () =>
+  typeof window !== 'undefined' && !!window?.Capacitor?.isNativePlatform?.();
+
 export default function Mount() {
+  if (isNative()) {
+    // Full-screen native: no iPhone frame, respect OS safe areas via CSS env()
+    return (
+      <div className="native-root">
+        <App />
+      </div>
+    );
+  }
+  // Browser / desktop: keep the iPhone mockup frame
   return (
     <div className="stage">
       <IOSDevice dark>

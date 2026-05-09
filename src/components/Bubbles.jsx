@@ -27,13 +27,14 @@ export function layoutBucket(tasks, ppm, movedId, bucketEndMin) {
       if (!conflict) {
         if (!rows[row]) rows[row] = [];
         rows[row].push(t);
-        // Clip capsule width at bucket end so it doesn't overflow
+        // rawW drives height (full duration); visW is clipped at bucket end for display
+        const rawW = Math.max(14, t.duration * ppm);
         const maxW = bucketEndMin != null
           ? Math.max(14, (bucketEndMin - t.startMin) * ppm)
           : Infinity;
-        const w = Math.min(Math.max(14, t.duration * ppm), maxW);
-        const h = Math.min(w, fixedH);
-        placements.set(t.id, { row, width: w, height: h });
+        const visW = Math.min(rawW, maxW);
+        const h    = Math.min(rawW, fixedH);  // height from full duration, not clipped width
+        placements.set(t.id, { row, width: visW, height: h });
         return;
       }
       row++;
@@ -110,8 +111,9 @@ export function Bucket({
   alignment = 'bottom',
   onTaskTap, onDragStart, draggingId, ghost,
   registerTrackEl, continuationFor, onAddInBucket,
-  nowMin,
+  nowMin, catById: catByIdProp,
 }) {
+  const catById   = catByIdProp || CAT_BY_ID;
   const startMin  = bucket.startHour * 60;
   const endMin    = bucket.endHour   * 60;
   const span      = endMin - startMin;
@@ -145,8 +147,11 @@ export function Bucket({
   }
 
   // Current time indicator
-  const nowInRange = nowMin !== undefined && nowMin >= startMin && nowMin < endMin;
-  const nowX       = nowInRange ? (nowMin - startMin) * ppm : null;
+  const nowDefined  = nowMin !== undefined;
+  const bucketPast  = nowDefined && nowMin >= endMin;           // bucket fully elapsed
+  const nowInRange  = nowDefined && nowMin >= startMin && nowMin < endMin;
+  const nowX        = nowInRange ? (nowMin - startMin) * ppm : null;
+  const elapsedW    = bucketPast ? trackWidth : nowX;           // width to fill (null = no fill)
 
   return (
     <section className="bucket">
@@ -177,6 +182,10 @@ export function Bucket({
       <div className="timeline" style={{ position: 'relative' }}>
         {showAxis && (
           <div className="axis" style={{ width: trackWidth }}>
+            {/* Elapsed time fill (past buckets = full width; current = up to now) */}
+            {elapsedW != null && (
+              <div className="axis-elapsed" style={{ width: elapsedW }} />
+            )}
             {ticks.map(({ h, x, major }) => (
               <span key={h} className={`tick ${major ? 'major' : ''}`} style={{ left: x }}>
                 {h}
@@ -193,6 +202,11 @@ export function Bucket({
             '--hourPx': `${60 * ppm}px`,
           }}
         >
+          {/* Elapsed tint on track */}
+          {elapsedW != null && (
+            <div className="track-elapsed" style={{ width: elapsedW }} />
+          )}
+
           {/* Row band highlight during drag */}
           {ghostBand && (
             <div
@@ -204,7 +218,7 @@ export function Bucket({
           {inBucket.map(t => {
             const lib   = library.find(l => l.id === t.taskId);
             if (!lib) return null;
-            const cat   = CAT_BY_ID[lib.categoryId];
+            const cat   = catById[lib.categoryId] || {};
             const place = placements.get(t.id);
             if (!place) return null;
             const cxLeft   = (t.startMin - startMin) * ppm;
@@ -232,7 +246,7 @@ export function Bucket({
             const c      = continuationFor;
             const lib    = library.find(l => l.id === c.taskId);
             if (!lib) return null;
-            const cat    = CAT_BY_ID[lib.categoryId];
+            const cat    = catById[lib.categoryId] || {};
             const fixedH = Math.max(14, 120 * ppm);
             const bW     = Math.max(14, c.remainingMin * ppm);
             const bH     = Math.min(bW, fixedH);
