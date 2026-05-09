@@ -1,0 +1,248 @@
+// bubbles.jsx — bubble layout engine + Bubble component + drag/drop
+//
+// Layout: rows stack bottom-up. row 0 is bottom-most. Each row's height = max bubble diameter in row.
+// A bubble goes in the lowest row where its [startMin, startMin+duration) doesn't overlap an
+// existing task in that row. After all placed, total bucket height = sum(rowHeights) + paddings.
+
+const { useState, useRef, useEffect, useMemo, useCallback } = React;
+
+// ───────────────────── layout ─────────────────────
+function layoutBucket(tasks, ppm, movedId) {
+  // Place all tasks EXCEPT movedId first (in stable startMin order). Then place the moved
+  // task last so its row pick doesn't shuffle the others' rows mid-drag.
+  const others = movedId ? tasks.filter(t => t.id !== movedId) : tasks;
+  const moved = movedId ? tasks.find(t => t.id === movedId) : null;
+  const sorted = [...others].sort((a,b) => a.startMin - b.startMin || b.duration - a.duration);
+  const rows = [];
+  const placements = new Map();
+  const place = (t) => {
+    let row = 0;
+    while (true) {
+      const arr = rows[row] || [];
+      const conflict = arr.some(other =>
+        !(t.startMin + t.duration <= other.startMin || other.startMin + other.duration <= t.startMin)
+      );
+      if (!conflict) {
+        if (!rows[row]) rows[row] = [];
+        rows[row].push(t);
+        placements.set(t.id, { row, diameter: Math.max(14, t.duration * ppm) });
+        return;
+      }
+      row++;
+    }
+  };
+  for (const t of sorted) place(t);
+  if (moved) place(moved);
+
+  const rowHeights = rows.map(arr => Math.max(...arr.map(t => Math.max(14, t.duration * ppm))));
+  const totalH = rowHeights.reduce((a,b) => a+b, 0);
+  return { placements, rowHeights, totalH, rows };
+}
+
+// Returns y of bubble center given row (0-based from bottom) and total height
+function rowCenterY(rowIndex, rowHeights, totalH, bottomPad) {
+  // row 0 occupies bottom-most band; rowHeights stored bottom-up matching rows index
+  let y = totalH + bottomPad; // bottom of band 0 from track top
+  for (let i = 0; i <= rowIndex; i++) {
+    if (i < rowIndex) y -= rowHeights[i];
+  }
+  // Place center inside row band
+  const h = rowHeights[rowIndex];
+  return y - h/2;
+}
+
+// ───────────────────── Bubble component ─────────────────────
+function Bubble({ task, lib, cat, x, y, diameter, shape, showLabel, onPress, isDragging, isContinuation }) {
+  // Progressive content
+  let content;
+  if (diameter < 28) {
+    content = null;
+  } else if (diameter < 56) {
+    content = <div className="b-icon" style={{ fontSize: Math.min(20, diameter*0.42) }}>{lib.icon}</div>;
+  } else {
+    content = (
+      <>
+        <div className="b-icon" style={{ fontSize: Math.min(22, diameter*0.22), marginBottom: 2 }}>{lib.icon}</div>
+        {showLabel && diameter >= 64 && (
+          <div className="b-label" style={{ fontSize: Math.min(13, Math.max(10, diameter*0.13)) }}>
+            {lib.name}
+          </div>
+        )}
+        {diameter >= 84 && (
+          <div className="b-time">{fmtDuration(task.duration)}</div>
+        )}
+      </>
+    );
+  }
+
+  // washi-paper gradient: radial light-side + soft outer ring
+  const grad = `radial-gradient(circle at 32% 30%, ${cat.c1} 0%, ${cat.c2} 78%, oklch(28% 0.04 60) 100%)`;
+  const border = '0.5px solid oklch(96% 0.02 80 / 0.18)';
+  const inset = `inset 0 1px 0 oklch(96% 0.02 80 / .25), inset 0 -10px 24px ${cat.c2}`;
+  const shadow = `0 6px 16px oklch(15% 0.02 60 / .55), 0 1px 0 oklch(15% 0.02 60 / .6)`;
+
+  return (
+    <div
+      className={`bubble shape-${shape} ${isDragging ? 'dragging-source' : ''} ${isContinuation ? 'continuation' : ''}`}
+      style={{
+        left: x, top: y, width: diameter, height: diameter,
+        transform: 'translate(-50%, -50%)',
+        background: grad,
+        border,
+        boxShadow: `${inset}, ${shadow}`,
+      }}
+      onPointerDown={onPress}
+      data-id={task.id}
+    >
+      {content}
+    </div>
+  );
+}
+
+// ───────────────────── Bucket (timeline) ─────────────────────
+function Bucket({ bucket, tasks, library, ppm, shape, showLabel, showAxis, alignment = 'bottom', onTaskTap, onDragStart, draggingId, ghost, registerTrackEl, continuationFor, onAddInBucket }) {
+  const startMin = bucket.startHour * 60;
+  const endMin = bucket.endHour * 60;
+  const span = endMin - startMin;
+  const trackWidth = span * ppm;
+
+  const trackRef = useRef(null);
+  useEffect(() => {
+    if (registerTrackEl) registerTrackEl(bucket.id, trackRef.current, { startMin, endMin, ppm });
+  });
+
+  // tasks belonging to this bucket: startMin within [startMin, endMin)
+  const inBucket = tasks.filter(t => t.startMin >= startMin && t.startMin < endMin);
+  const { placements, rowHeights, totalH } = useMemo(
+    () => layoutBucket(inBucket, ppm, draggingId),
+    [JSON.stringify(inBucket), ppm, draggingId]
+  );
+
+  // total minutes booked in this bucket
+  const minsBooked = inBucket.reduce((s, t) => s + Math.min(t.duration, endMin - t.startMin), 0);
+
+  const bottomPad = 8, topPad = 8;
+  const trackHeight = Math.max(70, totalH + bottomPad + topPad);
+
+  const ticks = [];
+  for (let h = bucket.startHour; h <= bucket.endHour; h++) {
+    const x = (h - bucket.startHour) * 60 * ppm;
+    ticks.push({ h, x, major: h % 2 === 0 });
+  }
+
+  // Progress ratio
+  const totalSpan = span;
+  const ratio = Math.min(1, minsBooked / totalSpan);
+
+  return (
+    <section className="bucket">
+      <div className="bucket-head">
+        <div className="name">
+          <span>{bucket.name}</span>
+          <span className="ja">{bucket.ja}</span>
+        </div>
+        <div className="meter">
+          <svg className="ring" viewBox="0 0 24 24">
+            <circle cx="12" cy="12" r="9" fill="none" stroke="oklch(35% 0.014 55)" strokeWidth="2"/>
+            <circle cx="12" cy="12" r="9" fill="none" stroke="var(--gold)" strokeWidth="2"
+              strokeDasharray={`${2*Math.PI*9}`} strokeDashoffset={`${2*Math.PI*9*(1-ratio)}`}
+              strokeLinecap="round" transform="rotate(-90 12 12)"/>
+          </svg>
+          <span>{fmtDuration(minsBooked)}<span style={{opacity:.5}}> / {span/60}h</span></span>
+          {onAddInBucket && (
+            <button className="bucket-add" onClick={onAddInBucket} aria-label={`Thêm vào ${bucket.name}`}>
+              <svg width="14" height="14" viewBox="0 0 14 14">
+                <path d="M7 2v10M2 7h10" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"/>
+              </svg>
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="timeline" style={{ width: trackWidth, maxWidth: '100%', position: 'relative' }}>
+        {showAxis && (
+          <div className="axis" style={{ width: trackWidth }}>
+            {ticks.map(({h,x,major}) => (
+              <span key={h} className={`tick ${major ? 'major' : ''}`} style={{ left: x }}>
+                {h}
+              </span>
+            ))}
+          </div>
+        )}
+        <div
+          ref={trackRef}
+          className="track"
+          data-bucket-id={bucket.id}
+          style={{
+            width: trackWidth, height: trackHeight,
+            ['--hourPx']: `${60*ppm}px`,
+          }}
+        >
+          {inBucket.map(t => {
+            const lib = library.find(l => l.id === t.taskId);
+            if (!lib) return null;
+            const cat = CAT_BY_ID[lib.categoryId];
+            const place = placements.get(t.id);
+            if (!place) return null;
+            const cxLeft = (t.startMin - startMin) * ppm; // bubble left edge in track coords
+            const x = cxLeft + place.diameter/2;
+            // band bottom (track-top-coords)
+            let bandBottom = trackHeight - bottomPad;
+            for (let i = 0; i < place.row; i++) bandBottom -= rowHeights[i];
+            const y = alignment === 'bottom'
+              ? bandBottom - place.diameter/2
+              : bandBottom - rowHeights[place.row]/2;
+            return (
+              <Bubble
+                key={t.id}
+                task={t} lib={lib} cat={cat}
+                x={x} y={y}
+                diameter={place.diameter}
+                shape={shape}
+                showLabel={showLabel}
+                isDragging={draggingId === t.id}
+                onPress={(e) => onDragStart(e, t, lib, cat, place.diameter)}
+              />
+            );
+          })}
+
+          {/* continuation (overnight task carryover) */}
+          {continuationFor && bucket.id === 'morning' && (() => {
+            const c = continuationFor;
+            const lib = library.find(l => l.id === c.taskId);
+            if (!lib) return null;
+            const cat = CAT_BY_ID[lib.categoryId];
+            const diameter = Math.max(14, c.remainingMin * ppm);
+            const x = diameter/2;
+            const y = trackHeight - bottomPad - diameter/2;
+            return (
+              <Bubble
+                key="cont"
+                task={{ ...c, duration: c.remainingMin, startMin: bucket.startHour*60 }}
+                lib={lib} cat={cat}
+                x={x} y={y} diameter={diameter}
+                shape={shape} showLabel={false}
+                isContinuation
+                onPress={() => {}}
+              />
+            );
+          })()}
+
+          {/* ghost */}
+          {ghost && ghost.bucketId === bucket.id && (
+            <div
+              className={`ghost shape-${shape}`}
+              style={{
+                left: ghost.x, top: ghost.y,
+                width: ghost.d, height: ghost.d,
+                transform: 'translate(-50%, -50%)',
+              }}
+            />
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+Object.assign(window, { layoutBucket, Bubble, Bucket });
