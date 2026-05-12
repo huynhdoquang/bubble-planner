@@ -86,6 +86,27 @@ export const BUCKETS = [
   { id: 'evening',   name: 'Tối',    ja: 'YORU',  startHour: 18, endHour: 24 },
 ];
 
+// Build bucket array — each bucket has independent start/end (gaps allowed)
+export function getBuckets({
+  morningStart   = 6,  morningEnd   = 12,
+  afternoonStart = 12, afternoonEnd = 18,
+  eveningStart   = 18, eveningEnd   = 24,
+} = {}) {
+  return [
+    { id: 'morning',   name: 'Sáng',  ja: 'ASA',  startHour: morningStart,   endHour: morningEnd   },
+    { id: 'afternoon', name: 'Chiều', ja: 'HIRU', startHour: afternoonStart, endHour: afternoonEnd },
+    { id: 'evening',   name: 'Tối',   ja: 'YORU', startHour: eveningStart,   endHour: eveningEnd   },
+  ];
+}
+
+// App themes — wabi-sabi palette
+export const THEMES = [
+  { id: 'dark', label: '暗', sub: 'Dark',  bg: 'oklch(20% 0.014 55)', accent: 'oklch(76% 0.11 78)' },
+  { id: 'cha',  label: '茶', sub: 'Cha',   bg: 'oklch(16% 0.022 46)', accent: 'oklch(72% 0.14 62)' },
+  { id: 'sumi', label: '墨', sub: 'Sumi',  bg: 'oklch(13% 0.010 228)', accent: 'oklch(70% 0.10 198)' },
+  { id: 'hiru', label: '昼', sub: 'Hiru',  bg: 'oklch(95% 0.008 80)', accent: 'oklch(52% 0.13 70)' },
+];
+
 export const STORAGE_KEY    = 'bubble_planner_v4';
 export const STORAGE_KEY_V3 = 'bubble_planner_v3';
 

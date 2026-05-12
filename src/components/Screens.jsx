@@ -1,7 +1,7 @@
 // Screens.jsx — Compose, Create, Edit, Settings, DailyMemo, Stats
 
 import { useState, useRef } from 'react';
-import { CATEGORIES, CAT_BY_ID, COLOR_SWATCHES, BUCKETS, fmtTime, fmtDuration, snap15, newId } from '../data.js';
+import { CATEGORIES, CAT_BY_ID, COLOR_SWATCHES, BUCKETS, THEMES, fmtTime, fmtDuration, snap15, newId } from '../data.js';
 
 function useHDragScroll() {
   const ref  = useRef(null);
@@ -48,9 +48,10 @@ function Sheet({ title, sub, onClose, children, full }) {
 }
 
 // ── Compose (single screen: pick + duration + start) ──────────
-export function ComposeTaskSheet({ bucketId, library, catById: catByIdProp, suggestedStart, preselectId, onClose, onAdd, onCreateLib, onEditLib }) {
-  const catById = catByIdProp || CAT_BY_ID;
-  const bucket = BUCKETS.find(b => b.id === bucketId);
+export function ComposeTaskSheet({ bucketId, buckets: bucketsProp, library, catById: catByIdProp, suggestedStart, preselectId, onClose, onAdd, onCreateLib, onEditLib }) {
+  const catById  = catByIdProp  || CAT_BY_ID;
+  const buckets  = bucketsProp  || BUCKETS;
+  const bucket   = buckets.find(b => b.id === bucketId);
   const [picked, setPicked]     = useState(preselectId || null);
   const [duration, setDuration] = useState(45);
   const [startMin, setStartMin] = useState(suggestedStart);
@@ -272,15 +273,16 @@ export function CreateTaskSheet({ onClose, onSave, onUpdate, onDelete, initialVa
 }
 
 // ── Edit task instance ─────────────────────────────────────────
-export function EditTaskSheet({ instance, lib, catById: catByIdProp, onClose, onUpdate, onDelete, onDuplicate }) {
-  const catById = catByIdProp || CAT_BY_ID;
+export function EditTaskSheet({ instance, lib, catById: catByIdProp, buckets: bucketsProp, onClose, onUpdate, onDelete, onDuplicate }) {
+  const catById  = catByIdProp  || CAT_BY_ID;
+  const buckets  = bucketsProp  || BUCKETS;
   const cat = catById[lib.categoryId] || {};
   const [duration, setDuration] = useState(instance.duration);
   const [startMin, setStartMin] = useState(instance.startMin);
   const DURATIONS = [15, 30, 45, 60, 75, 90, 120, 150, 180, 240];
   const [durRef, durDrag] = useHDragScroll();
 
-  const taskBucket = BUCKETS.find(b => b.startHour * 60 <= instance.startMin && instance.startMin < b.endHour * 60);
+  const taskBucket = buckets.find(b => b.startHour * 60 <= instance.startMin && instance.startMin < b.endHour * 60);
   const maxEnd  = taskBucket ? taskBucket.endHour * 60 : 24 * 60;
   const minStart = taskBucket ? taskBucket.startHour * 60 : 0;
 
@@ -429,38 +431,89 @@ export function StatsSection({ tasks, library, catById: catByIdProp }) {
   );
 }
 
+// ── Settings helpers ───────────────────────────────────────────
+function SecHead({ children, ja }) {
+  return (
+    <div style={{
+      display: 'flex', alignItems: 'baseline', gap: 8,
+      margin: '18px 2px 8px',
+    }}>
+      <span style={{ fontFamily: 'var(--serif)', fontSize: 13, color: 'var(--ink-2)', fontWeight: 600 }}>{children}</span>
+      {ja && <span style={{ fontFamily: 'var(--serif)', fontSize: 10, color: 'var(--ink-4)', letterSpacing: '.18em' }}>{ja}</span>}
+    </div>
+  );
+}
+
 // ── Settings ───────────────────────────────────────────────────
 export function SettingsSheet({ tweaks, setTweak, onClose, onReset, library, onEditLib, onCreateLib, onDeleteLib, categories: categoriesProp, catById: catByIdProp, onEditCategory, onCreateCategory, onDeleteCategory }) {
   const categories = categoriesProp || CATEGORIES;
   const catById    = catByIdProp    || CAT_BY_ID;
+
   return (
     <Sheet title="Cài đặt" sub="SETTINGS" onClose={onClose} full>
       <div className="sheet-body">
-        <div style={{ fontFamily: 'var(--serif)', fontSize: 12, color: 'var(--ink-3)', letterSpacing: '.14em', textTransform: 'uppercase', margin: '6px 4px 8px' }}>Hiển thị</div>
+
+        {/* ── 1. Giao diện ── */}
+        <SecHead ja="外観">Giao diện</SecHead>
+
+        {/* Theme */}
+        <div className="settings-group" style={{ marginBottom: 10 }}>
+          <div className="settings-row" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 10 }}>
+            <div>
+              <div className="lbl">Theme</div>
+              <div className="sub">Bảng màu tổng thể của app</div>
+            </div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              {THEMES.map(th => {
+                const isOn = (tweaks.theme || 'dark') === th.id;
+                return (
+                  <button key={th.id} onClick={() => setTweak('theme', th.id)} style={{
+                    display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 5,
+                    padding: '8px 10px', borderRadius: 12, minWidth: 56,
+                    background: isOn ? 'var(--bg-4)' : 'var(--bg-2)',
+                    border: `.5px solid ${isOn ? 'var(--gold)' : 'var(--line-1)'}`,
+                    transition: 'all .15s',
+                  }}>
+                    <span style={{
+                      width: 30, height: 30, borderRadius: '50%', display: 'block',
+                      background: `radial-gradient(circle at 35% 35%, ${th.accent}, ${th.bg})`,
+                      border: '.5px solid oklch(80% 0.01 80 / 0.2)',
+                      boxShadow: isOn ? `0 0 0 2px var(--gold)` : 'none',
+                    }} />
+                    <span style={{ fontFamily: 'var(--serif)', fontSize: 13, color: isOn ? 'var(--ink-1)' : 'var(--ink-3)' }}>{th.label}</span>
+                    <span style={{ fontFamily: 'var(--mono)', fontSize: 9, color: 'var(--ink-4)', letterSpacing: '.06em' }}>{th.sub}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        {/* Bubble appearance */}
         <div className="settings-group">
           <div className="settings-row">
             <div>
               <div className="lbl">Hình dạng bubble</div>
-              <div className="sub">Tròn / squircle / chữ nhật</div>
+              <div className="sub">Tròn · squircle · chữ nhật</div>
             </div>
             <div style={{ display: 'flex', gap: 4 }}>
-              {['circle', 'squircle', 'rect'].map(s => (
+              {[['circle','○'], ['squircle','▢'], ['rect','□']].map(([s, icon]) => (
                 <button key={s} className={`chip ${tweaks.shape === s ? 'active' : ''}`}
-                  onClick={() => setTweak('shape', s)} style={{ padding: '6px 10px' }}>
-                  {s}
-                </button>
+                  onClick={() => setTweak('shape', s)}
+                  style={{ padding: '6px 10px', fontSize: 13 }}
+                  title={s}>{icon}</button>
               ))}
             </div>
           </div>
           <div className="settings-row">
             <div>
-              <div className="lbl">Căn bubble</div>
-              <div className="sub">Trên hàng — bờ dưới hoặc giữa</div>
+              <div className="lbl">Căn bubble trong hàng</div>
+              <div className="sub">Bờ dưới hoặc giữa hàng</div>
             </div>
             <div style={{ display: 'flex', gap: 4 }}>
-              {[['bottom', 'dưới'], ['center', 'giữa']].map(([a, label]) => (
+              {[['bottom','⬇ dưới'], ['center','⬛ giữa']].map(([a, label]) => (
                 <button key={a} className={`chip ${(tweaks.alignment || 'bottom') === a ? 'active' : ''}`}
-                  onClick={() => setTweak('alignment', a)} style={{ padding: '6px 10px' }}>
+                  onClick={() => setTweak('alignment', a)} style={{ padding: '6px 8px', fontSize: 11 }}>
                   {label}
                 </button>
               ))}
@@ -468,38 +521,72 @@ export function SettingsSheet({ tweaks, setTweak, onClose, onReset, library, onE
           </div>
           <div className="settings-row">
             <div>
-              <div className="lbl">ppm</div>
-              <div className="sub">Pixel mỗi phút — kích thước bubble</div>
+              <div className="lbl">Kích thước bubble</div>
+              <div className="sub">ppm · {tweaks.ppm.toFixed(2)} px/phút</div>
             </div>
             <div className="val">{tweaks.ppm.toFixed(2)}</div>
           </div>
-          <div style={{ padding: '4px 16px 14px' }}>
+          <div style={{ padding: '0 16px 12px' }}>
             <input type="range" min="0.7" max="1.6" step="0.05" value={tweaks.ppm}
               onChange={e => setTweak('ppm', parseFloat(e.target.value))}
               style={{ width: '100%' }} />
           </div>
           <div className="settings-row">
-            <div>
-              <div className="lbl">Hiện trục giờ</div>
-              <div className="sub">Số giờ ngang trên mỗi mốc</div>
-            </div>
+            <div className="lbl">Hiện trục giờ</div>
             <Toggle on={tweaks.showAxis} onChange={v => setTweak('showAxis', v)} />
           </div>
           <div className="settings-row">
-            <div>
-              <div className="lbl">Hiện tên task</div>
-              <div className="sub">Trong bubble đủ lớn</div>
-            </div>
+            <div className="lbl">Hiện tên task</div>
             <Toggle on={tweaks.showLabel} onChange={v => setTweak('showLabel', v)} />
           </div>
         </div>
 
-        {/* Category management */}
-        <div style={{ fontFamily: 'var(--serif)', fontSize: 12, color: 'var(--ink-3)', letterSpacing: '.14em', textTransform: 'uppercase', margin: '14px 4px 8px' }}>Categories · カテゴリ</div>
+        {/* ── 2. Mốc thời gian ── */}
+        <SecHead ja="時間">Mốc thời gian</SecHead>
+        <div className="settings-group">
+          <BucketTimeBar tweaks={tweaks} />
+
+          {/* Sáng */}
+          <div style={{ padding: '8px 14px 4px', display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span style={{ width: 8, height: 8, borderRadius: '50%', background: 'oklch(65% 0.10 85)', flex: 'none' }} />
+            <span style={{ fontFamily: 'var(--serif)', fontSize: 11, color: 'var(--ink-3)', letterSpacing: '.1em' }}>Sáng · 朝</span>
+          </div>
+          <BucketHourRow label="Bắt đầu" value={tweaks.morningStart ?? 6}
+            options={[4,5,6,7,8,9]} onChange={v => setTweak('morningStart', Math.min(v, (tweaks.morningEnd ?? 12) - 1))} />
+          <BucketHourRow label="Kết thúc" value={tweaks.morningEnd ?? 12}
+            options={[8,9,10,11,12,13,14]} onChange={v => setTweak('morningEnd', Math.max(v, (tweaks.morningStart ?? 6) + 1))} />
+
+          <div style={{ height: .5, background: 'var(--line-1)', margin: '8px 14px' }} />
+
+          {/* Chiều */}
+          <div style={{ padding: '8px 14px 4px', display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span style={{ width: 8, height: 8, borderRadius: '50%', background: 'oklch(58% 0.09 55)', flex: 'none' }} />
+            <span style={{ fontFamily: 'var(--serif)', fontSize: 11, color: 'var(--ink-3)', letterSpacing: '.1em' }}>Chiều · 昼</span>
+          </div>
+          <BucketHourRow label="Bắt đầu" value={tweaks.afternoonStart ?? 12}
+            options={[10,11,12,13,14,15]} onChange={v => setTweak('afternoonStart', Math.min(v, (tweaks.afternoonEnd ?? 18) - 1))} />
+          <BucketHourRow label="Kết thúc" value={tweaks.afternoonEnd ?? 18}
+            options={[13,14,15,16,17,18,19,20]} onChange={v => setTweak('afternoonEnd', Math.max(v, (tweaks.afternoonStart ?? 12) + 1))} />
+
+          <div style={{ height: .5, background: 'var(--line-1)', margin: '8px 14px' }} />
+
+          {/* Tối */}
+          <div style={{ padding: '8px 14px 4px', display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span style={{ width: 8, height: 8, borderRadius: '50%', background: 'oklch(40% 0.07 280)', flex: 'none' }} />
+            <span style={{ fontFamily: 'var(--serif)', fontSize: 11, color: 'var(--ink-3)', letterSpacing: '.1em' }}>Tối · 夜</span>
+          </div>
+          <BucketHourRow label="Bắt đầu" value={tweaks.eveningStart ?? 18}
+            options={[16,17,18,19,20,21]} onChange={v => setTweak('eveningStart', Math.min(v, (tweaks.eveningEnd ?? 24) - 1))} />
+          <BucketHourRow label="Kết thúc" value={tweaks.eveningEnd ?? 24}
+            options={[20,21,22,23,24]} onChange={v => setTweak('eveningEnd', Math.max(v, (tweaks.eveningStart ?? 18) + 1))} />
+        </div>
+
+        {/* ── 3. Categories ── */}
+        <SecHead ja="カテゴリ">Categories</SecHead>
         <div className="settings-group" style={{ marginBottom: 10 }}>
           {categories.map(c => (
             <div key={c.id} className="settings-row">
-              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                 <span style={{
                   width: 26, height: 26, borderRadius: '50%', flex: 'none',
                   background: `radial-gradient(circle at 32% 30%, ${c.c1}, ${c.c2})`,
@@ -509,6 +596,7 @@ export function SettingsSheet({ tweaks, setTweak, onClose, onReset, library, onE
                 }}>{c.ja}</span>
                 <div>
                   <div className="lbl">{c.name}</div>
+                  <div className="sub" style={{ marginTop: 1 }}>{c.ja}</div>
                 </div>
               </div>
               <div style={{ display: 'flex', gap: 4 }}>
@@ -519,74 +607,140 @@ export function SettingsSheet({ tweaks, setTweak, onClose, onReset, library, onE
               </div>
             </div>
           ))}
+          <button className="settings-row" style={{ width: '100%', textAlign: 'left' }} onClick={onCreateCategory}>
+            <div className="lbl" style={{ color: 'var(--gold)' }}>＋ Thêm category</div>
+          </button>
         </div>
-        <button className="settings-row" style={{ width: '100%', textAlign: 'left', background: 'var(--bg-2)', border: '.5px solid var(--line-1)', borderRadius: 16, marginBottom: 14 }}
-          onClick={onCreateCategory}>
-          <div className="lbl">Thêm category</div>
-          <div className="val">＋</div>
-        </button>
 
-        {/* Library management */}
-        {library && (
-          <>
-            <div style={{ fontFamily: 'var(--serif)', fontSize: 12, color: 'var(--ink-3)', letterSpacing: '.14em', textTransform: 'uppercase', margin: '14px 4px 8px' }}>Task preset</div>
-            {categories.map(cat => {
-              const items = library.filter(t => t.categoryId === cat.id);
-              if (items.length === 0) return null;
-              return (
-                <div key={cat.id} className="settings-group" style={{ marginBottom: 10 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 14px 6px', borderBottom: '.5px solid var(--line-1)' }}>
-                    <span style={{ width: 10, height: 10, borderRadius: '50%', background: cat.c1, flex: 'none' }} />
-                    <span style={{ fontFamily: 'var(--serif)', fontSize: 11, color: 'var(--ink-3)', letterSpacing: '.1em' }}>{cat.name}</span>
-                    <span style={{ fontSize: 10, color: 'var(--ink-4)', marginLeft: 2 }}>{cat.ja}</span>
-                  </div>
-                  {items.map(t => (
-                    <div key={t.id} className="settings-row">
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                        <span style={{
-                          width: 28, height: 28, borderRadius: '50%', flex: 'none',
-                          background: `radial-gradient(circle at 32% 30%, ${cat.c1}, ${cat.c2})`,
-                          border: '.5px solid oklch(96% 0.02 80 / 0.18)',
-                          display: 'flex', alignItems: 'center', justifyContent: 'center',
-                          fontSize: 14, color: 'oklch(98% 0.01 80)',
-                        }}>{t.icon}</span>
-                        <div className="lbl">{t.name}</div>
-                      </div>
-                      <div style={{ display: 'flex', gap: 4 }}>
-                        <button className="icon-btn" onClick={() => onEditLib?.(t)}
-                          style={{ width: 28, height: 28, fontSize: 13 }}>✎</button>
-                        <button className="icon-btn" onClick={() => onDeleteLib?.(t.id)}
-                          style={{ width: 28, height: 28, fontSize: 12, color: 'oklch(67% 0.13 25)' }}>✕</button>
-                      </div>
-                    </div>
-                  ))}
+        {/* ── 4. Task preset ── */}
+        {library && (<>
+          <SecHead ja="タスク">Task preset</SecHead>
+          {categories.map(cat => {
+            const items = library.filter(t => t.categoryId === cat.id);
+            if (items.length === 0) return null;
+            return (
+              <div key={cat.id} className="settings-group" style={{ marginBottom: 10 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 14px 6px', borderBottom: '.5px solid var(--line-1)' }}>
+                  <span style={{ width: 8, height: 8, borderRadius: '50%', background: cat.c1, flex: 'none' }} />
+                  <span style={{ fontFamily: 'var(--serif)', fontSize: 11, color: 'var(--ink-3)', letterSpacing: '.08em' }}>{cat.name}</span>
+                  <span style={{ fontSize: 10, color: 'var(--ink-4)' }}>{cat.ja}</span>
                 </div>
-              );
-            })}
-            <button className="settings-row" style={{ width: '100%', textAlign: 'left', background: 'var(--bg-2)', border: '.5px solid var(--line-1)', borderRadius: 16, marginBottom: 14 }}
-              onClick={onCreateLib}>
-              <div className="lbl">Thêm task mới</div>
-              <div className="val">＋</div>
-            </button>
-          </>
-        )}
+                {items.map(t => (
+                  <div key={t.id} className="settings-row">
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                      <span style={{
+                        width: 26, height: 26, borderRadius: '50%', flex: 'none',
+                        background: `radial-gradient(circle at 32% 30%, ${cat.c1}, ${cat.c2})`,
+                        border: '.5px solid oklch(96% 0.02 80 / 0.18)',
+                        display: 'flex', alignItems: 'center', justifyContent: 'center',
+                        fontSize: 13, color: 'oklch(98% 0.01 80)',
+                      }}>{t.icon}</span>
+                      <div className="lbl">{t.name}</div>
+                    </div>
+                    <div style={{ display: 'flex', gap: 4 }}>
+                      <button className="icon-btn" onClick={() => onEditLib?.(t)}
+                        style={{ width: 28, height: 28, fontSize: 13 }}>✎</button>
+                      <button className="icon-btn" onClick={() => onDeleteLib?.(t.id)}
+                        style={{ width: 28, height: 28, fontSize: 12, color: 'oklch(67% 0.13 25)' }}>✕</button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            );
+          })}
+          <button className="settings-row" style={{ width: '100%', textAlign: 'left', background: 'var(--bg-2)', border: '.5px solid var(--line-1)', borderRadius: 16, marginBottom: 14 }}
+            onClick={onCreateLib}>
+            <div className="lbl" style={{ color: 'var(--gold)' }}>＋ Thêm task mới</div>
+          </button>
+        </>)}
 
-        <div style={{ fontFamily: 'var(--serif)', fontSize: 12, color: 'var(--ink-3)', letterSpacing: '.14em', textTransform: 'uppercase', margin: '14px 4px 8px' }}>Dữ liệu</div>
+        {/* ── 5. Dữ liệu ── */}
+        <SecHead ja="データ">Dữ liệu</SecHead>
         <div className="settings-group">
           <button className="settings-row" style={{ width: '100%', textAlign: 'left' }} onClick={onReset}>
             <div>
               <div className="lbl">Khôi phục dữ liệu mẫu</div>
-              <div className="sub">Reset về ngày demo</div>
+              <div className="sub">Reset về ngày demo ban đầu</div>
             </div>
             <div className="val">↺</div>
           </button>
         </div>
 
-        <div style={{ textAlign: 'center', color: 'var(--ink-4)', fontFamily: 'var(--serif)', fontStyle: 'italic', fontSize: 12, padding: '16px 0 8px' }}>
+        <div style={{ textAlign: 'center', color: 'var(--ink-4)', fontFamily: 'var(--serif)', fontStyle: 'italic', fontSize: 12, padding: '20px 0 8px', letterSpacing: '.1em' }}>
           ぶくぶく · v4
         </div>
       </div>
     </Sheet>
+  );
+}
+
+// ── Bucket time row (hour picker) ──────────────────────────────
+function BucketHourRow({ label, sub, value, options, onChange }) {
+  return (
+    <div className="settings-row" style={{ gap: 10 }}>
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div className="lbl">{label}</div>
+        {sub && <div className="sub">{sub}</div>}
+      </div>
+      <div style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
+        {options.map(h => (
+          <button key={h}
+            className={`chip ${value === h ? 'active' : ''}`}
+            onClick={() => onChange(h)}
+            style={{ padding: '5px 8px', fontFamily: 'var(--mono)', fontSize: 11, minWidth: 34 }}>
+            {h}h
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// ── Visual bucket time bar — supports gaps ─────────────────────
+function BucketTimeBar({ tweaks }) {
+  const ms = tweaks.morningStart   ?? 6;
+  const me = tweaks.morningEnd     ?? 12;
+  const as = tweaks.afternoonStart ?? 12;
+  const ae = tweaks.afternoonEnd   ?? 18;
+  const es = tweaks.eveningStart   ?? 18;
+  const ee = tweaks.eveningEnd     ?? 24;
+
+  // Build a flat list of slots (buckets + gaps) across 0-24
+  const dayStart = Math.min(ms, 0);
+  const dayEnd   = 24;
+  const total    = dayEnd - dayStart;
+
+  const slots = [];
+  const push = (start, end, color, label) => {
+    if (end > start) slots.push({ start, end, color, label });
+  };
+  push(dayStart, ms,  'var(--bg-3)', '');       // before morning (if any)
+  push(ms,  me,  'oklch(65% 0.10 85)', 'Sáng');
+  push(me,  as,  'var(--bg-3)', '');             // gap between morning & afternoon
+  push(as,  ae,  'oklch(58% 0.09 55)', 'Chiều');
+  push(ae,  es,  'var(--bg-3)', '');             // gap between afternoon & evening
+  push(es,  ee,  'oklch(40% 0.07 280)', 'Tối');
+  push(ee,  dayEnd, 'var(--bg-3)', '');          // after evening (if any)
+
+  return (
+    <div style={{ padding: '12px 14px 10px' }}>
+      <div style={{ display: 'flex', borderRadius: 8, overflow: 'hidden', height: 24, gap: 1 }}>
+        {slots.map((seg, i) => (
+          <div key={i} style={{
+            flex: (seg.end - seg.start) / total,
+            background: seg.color,
+            display: 'flex', alignItems: 'center', justifyContent: 'center',
+            minWidth: 0,
+          }}>
+            {seg.label && (
+              <span style={{ fontFamily: 'var(--serif)', fontSize: 8, color: 'oklch(94% 0.01 80)', letterSpacing: '.06em', whiteSpace: 'nowrap', overflow: 'hidden' }}>
+                {seg.start}–{seg.end}
+              </span>
+            )}
+          </div>
+        ))}
+      </div>
+    </div>
   );
 }
 

@@ -51,7 +51,7 @@ export function layoutBucket(tasks, ppm, movedId, bucketEndMin) {
 }
 
 // ── Bubble ─────────────────────────────────────────────────────
-function Bubble({ task, lib, cat, x, y, width, height, shape, showLabel, onPress, isDragging, isContinuation }) {
+function Bubble({ task, lib, cat, x, y, width, height, shape, showLabel, onPress, isDragging, isContinuation, isConflict }) {
   const isCapsule = width > height + 2;
   const minDim    = Math.min(width, height);
 
@@ -74,9 +74,9 @@ function Bubble({ task, lib, cat, x, y, width, height, shape, showLabel, onPress
     );
   }
 
-  const grad   = `radial-gradient(circle at 32% 30%, ${cat.c1} 0%, ${cat.c2} 78%, oklch(28% 0.04 60) 100%)`;
-  const border = '0.5px solid oklch(96% 0.02 80 / 0.18)';
-  const inset  = `inset 0 1px 0 oklch(96% 0.02 80 / .25), inset 0 -10px 24px ${cat.c2}`;
+  const grad   = `radial-gradient(circle at 32% 30%, ${cat.c1} 0%, ${cat.c2} 78%, var(--bubble-deep) 100%)`;
+  const border = '0.5px solid var(--bubble-rim)';
+  const inset  = `inset 0 1px 0 var(--bubble-glow), inset 0 -10px 24px ${cat.c2}`;
   const shadow = `0 6px 16px oklch(15% 0.02 60 / .55), 0 1px 0 oklch(15% 0.02 60 / .6)`;
 
   // Capsule border-radius respects shape setting
@@ -89,7 +89,7 @@ function Bubble({ task, lib, cat, x, y, width, height, shape, showLabel, onPress
 
   return (
     <div
-      className={`bubble ${isCapsule ? 'shape-capsule' : `shape-${shape}`} ${isDragging ? 'dragging-source' : ''} ${isContinuation ? 'continuation' : ''}`}
+      className={`bubble ${isCapsule ? 'shape-capsule' : `shape-${shape}`} ${isDragging ? 'dragging-source' : ''} ${isContinuation ? 'continuation' : ''} ${isConflict ? 'is-conflict' : ''}`}
       style={{
         left: x, top: y, width, height,
         transform: 'translate(-50%, -50%)',
@@ -236,6 +236,7 @@ export function Bucket({
                 width={place.width} height={place.height}
                 shape={shape} showLabel={showLabel}
                 isDragging={draggingId === t.id}
+                isConflict={!!(ghost?.conflictIds?.has(t.id))}
                 onPress={(e) => onDragStart(e, t, lib, cat, place.width, place.height)}
               />
             );
@@ -275,7 +276,7 @@ export function Bucket({
             }
             return (
               <div
-                className={`ghost ${ghost.isCapsule ? '' : `shape-${shape}`}`}
+                className={`ghost ${ghost.isCapsule ? '' : `shape-${shape}`} ${ghost.overlaps ? 'is-overlap' : ''}`}
                 style={{
                   left: ghost.x, top: ghost.y,
                   width: ghost.w, height: ghost.h,

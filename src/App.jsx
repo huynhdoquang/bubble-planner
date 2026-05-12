@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import './styles.css';
 
 import {
-  BUCKETS, SEED_DAY, TASK_LIBRARY, CATEGORIES, STORAGE_KEY, STORAGE_KEY_V3,
+  BUCKETS, getBuckets, SEED_DAY, TASK_LIBRARY, CATEGORIES, STORAGE_KEY, STORAGE_KEY_V3,
   fmtTime, fmtDuration, snap15, newId,
   todayStr, addDays, emptyDay,
 } from './data.js';
@@ -20,6 +20,10 @@ const TWEAK_DEFAULTS = {
   alignment: 'bottom',
   showAxis: true,
   showLabel: true,
+  theme: 'dark',
+  morningStart: 6,   morningEnd: 12,
+  afternoonStart: 12, afternoonEnd: 18,
+  eveningStart: 18,  eveningEnd: 24,
 };
 
 function loadState() {
@@ -143,17 +147,62 @@ function App() {
     return () => clearInterval(id);
   }, []);
 
-  const scrollDragRef = useRef(null);
+  // Computed buckets from hour tweaks — each bucket independent
+  const activeBuckets = useMemo(
+    () => getBuckets({
+      morningStart:   t.morningStart,   morningEnd:   t.morningEnd,
+      afternoonStart: t.afternoonStart, afternoonEnd: t.afternoonEnd,
+      eveningStart:   t.eveningStart,   eveningEnd:   t.eveningEnd,
+    }),
+    [t.morningStart, t.morningEnd, t.afternoonStart, t.afternoonEnd, t.eveningStart, t.eveningEnd]
+  );
+
+  // Sync theme to html element so CSS variables cascade globally
+  useEffect(() => {
+    document.documentElement.dataset.theme = t.theme || 'dark';
+  }, [t.theme]);
+
+  const dayTasksRef = useRef(day.tasks);
+  useEffect(() => { dayTasksRef.current = day.tasks; }, [day.tasks]);
+
+  const scrollDragRef  = useRef(null);
+  const momentumRafRef = useRef(null);
+
+  const cancelMomentum = () => {
+    if (momentumRafRef.current) { cancelAnimationFrame(momentumRafRef.current); momentumRafRef.current = null; }
+  };
+
   const onScrollPointerDown = (e) => {
+    if (e.pointerType === 'touch') return;   // let native scroll + CSS inertia handle touch
     if (drag || e.target.closest('.bubble') || e.target.closest('button')) return;
-    scrollDragRef.current = { startY: e.clientY, startTop: scrollRef.current.scrollTop };
+    cancelMomentum();
+    scrollDragRef.current = {
+      startY: e.clientY, startTop: scrollRef.current.scrollTop,
+      lastY: e.clientY, lastTime: Date.now(), velocity: 0,
+    };
     e.currentTarget.setPointerCapture(e.pointerId);
   };
   const onScrollPointerMove = (e) => {
     if (!scrollDragRef.current) return;
+    const now = Date.now();
+    const dt  = now - scrollDragRef.current.lastTime;
+    if (dt > 0) scrollDragRef.current.velocity = (e.clientY - scrollDragRef.current.lastY) / dt;
+    scrollDragRef.current.lastY   = e.clientY;
+    scrollDragRef.current.lastTime = now;
     scrollRef.current.scrollTop = scrollDragRef.current.startTop - (e.clientY - scrollDragRef.current.startY);
   };
-  const onScrollPointerUp = () => { scrollDragRef.current = null; };
+  const onScrollPointerUp = () => {
+    if (!scrollDragRef.current) return;
+    let v = scrollDragRef.current.velocity * -18;   // px/frame, invert (drag up → scroll down)
+    scrollDragRef.current = null;
+    const step = () => {
+      if (!scrollRef.current || Math.abs(v) < 0.4) { momentumRafRef.current = null; return; }
+      scrollRef.current.scrollTop += v;
+      v *= 0.90;   // friction — tweak 0.88–0.93 for feel
+      momentumRafRef.current = requestAnimationFrame(step);
+    };
+    momentumRafRef.current = requestAnimationFrame(step);
+  };
 
   // Lock scroll while dragging
   useEffect(() => {
@@ -177,7 +226,7 @@ function App() {
 
   // Per-bucket slot suggestion
   const suggestStartInBucket = (bucketId, durationMin = 45) => {
-    const b        = BUCKETS.find(x => x.id === bucketId);
+    const b        = activeBuckets.find(x => x.id === bucketId);
     const startCap = b.startHour * 60, endCap = b.endHour * 60;
     const sorted   = [...day.tasks]
       .filter(task => task.startMin >= startCap && task.startMin < endCap)
@@ -192,7 +241,7 @@ function App() {
 
   // Cap task duration so it never overflows past the bucket's end hour
   const capInst = (inst) => {
-    const b = BUCKETS.find(bk => bk.startHour * 60 <= inst.startMin && inst.startMin < bk.endHour * 60);
+    const b = activeBuckets.find(bk => bk.startHour * 60 <= inst.startMin && inst.startMin < bk.endHour * 60);
     if (!b) return inst;
     const maxDur = b.endHour * 60 - inst.startMin;
     return maxDur < inst.duration ? { ...inst, duration: Math.max(15, snap15(maxDur)) } : inst;
@@ -264,23 +313,56 @@ function App() {
     refs.instance = instance; refs.lib = lib; refs.cat = cat; refs.width = width; refs.height = height;
     refs.started = false;
 
+    // Long-press always starts drag (regardless of direction)
     refs.longPress = setTimeout(() => {
       if (!refs.started) startActualDrag(refs.startX, refs.startY);
-    }, 220);
+    }, 300);
 
-    const move = (ev) => {
-      const dx = ev.clientX - refs.startX, dy = ev.clientY - refs.startY;
-      if (!refs.started && Math.hypot(dx, dy) > 8) startActualDrag(ev.clientX, ev.clientY);
-      if (refs.started) { ev.preventDefault?.(); updateDrag(ev.clientX, ev.clientY); }
-    };
-    const up = (ev) => {
+    const cleanup = () => {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup',   up);
       window.removeEventListener('pointercancel', up);
-      if (refs.longPress) clearTimeout(refs.longPress);
+      if (refs.longPress) { clearTimeout(refs.longPress); refs.longPress = null; }
+    };
+
+    const move = (ev) => {
+      const dx = ev.clientX - refs.startX;
+      const dy = ev.clientY - refs.startY;
+
+      if (!refs.started) {
+        if (Math.hypot(dx, dy) < 10) return;   // dead zone — wait for clear intent
+
+        // Touch moving more vertically than horizontally → user is scrolling, not dragging
+        if (ev.pointerType === 'touch' && Math.abs(dy) > Math.abs(dx)) {
+          cleanup();
+          // Forward scroll manually (bubble's touch-action:none blocks native scroll)
+          let lastY = ev.clientY;
+          const onScroll = (se) => {
+            if (scrollRef.current) scrollRef.current.scrollTop -= se.clientY - lastY;
+            lastY = se.clientY;
+          };
+          const onScrollEnd = () => {
+            window.removeEventListener('pointermove', onScroll);
+            window.removeEventListener('pointerup',   onScrollEnd);
+            window.removeEventListener('pointercancel', onScrollEnd);
+          };
+          window.addEventListener('pointermove', onScroll);
+          window.addEventListener('pointerup',   onScrollEnd);
+          window.addEventListener('pointercancel', onScrollEnd);
+          return;
+        }
+
+        startActualDrag(ev.clientX, ev.clientY);
+      }
+      if (refs.started) { ev.preventDefault?.(); updateDrag(ev.clientX, ev.clientY); }
+    };
+
+    const up = (ev) => {
+      cleanup();
       if (refs.started) commitDrag(ev.clientX, ev.clientY);
       else openEditFor(instance);
     };
+
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup',   up);
     window.addEventListener('pointercancel', up);
@@ -344,11 +426,25 @@ function App() {
     const ghostX    = (startMin - info.startMin) * info.ppm + taskW / 2;
     const isCapsule = taskW > taskH + 2;
 
+    // Conflict detection: tasks in same bucket that overlap the ghost interval
+    const ghostEnd = startMin + refs.instance.duration;
+    const conflictIds = new Set(
+      dayTasksRef.current
+        .filter(task => {
+          if (task.id === refs.instance.id) return false;
+          if (task.startMin < info.startMin || task.startMin >= info.endMin) return false;
+          return !(ghostEnd <= task.startMin || task.startMin + task.duration <= startMin);
+        })
+        .map(task => task.id)
+    );
+
     return {
       bucketId: bid, x: ghostX, y, w: taskW, h: taskH, isCapsule,
       startMin, durationMin: refs.instance.duration,
       row: targetRow,
       bandTop, bandHeight: fixedRowH,
+      overlaps: conflictIds.size > 0,
+      conflictIds,
     };
   }, [t.alignment]);
 
@@ -472,7 +568,7 @@ function App() {
           </div>
         </div>
 
-        {BUCKETS.map(b => (
+        {activeBuckets.map(b => (
           <Bucket key={b.id} bucket={b}
             tasks={day.tasks}
             library={library}
@@ -555,9 +651,9 @@ function App() {
                 position: 'static', transform: 'none',
                 width: '100%', height: '100%',
                 borderRadius,
-                background: `radial-gradient(circle at 32% 30%, ${drag.cat.c1} 0%, ${drag.cat.c2} 78%, oklch(28% 0.04 60) 100%)`,
-                border: '.5px solid oklch(96% 0.02 80 / 0.18)',
-                boxShadow: `inset 0 1px 0 oklch(96% 0.02 80 / .25), 0 12px 32px rgba(0,0,0,.6)`,
+                background: `radial-gradient(circle at 32% 30%, ${drag.cat.c1} 0%, ${drag.cat.c2} 78%, var(--bubble-deep) 100%)`,
+                border: '.5px solid var(--bubble-rim)',
+                boxShadow: `inset 0 1px 0 var(--bubble-glow), 0 12px 32px rgba(0,0,0,.6)`,
               }}>
               {minDim >= 28 && (
                 <div className="b-icon" style={{ fontSize: Math.min(20, drag.height * 0.32) }}>
@@ -572,14 +668,16 @@ function App() {
               {drag.ghost && (
                 <div style={{
                   position: 'absolute', top: -46, left: '50%', transform: 'translateX(-50%)',
-                  background: 'oklch(15% 0.012 55 / .80)', padding: '4px 8px', borderRadius: 6,
-                  border: '.5px solid var(--gold)', whiteSpace: 'nowrap',
+                  background: 'var(--tooltip-bg)', padding: '4px 8px', borderRadius: 6,
+                  border: `.5px solid ${drag.ghost?.overlaps ? 'oklch(64% 0.18 22 / .9)' : 'var(--gold)'}`,
+                  whiteSpace: 'nowrap',
                   display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1,
                 }}>
                   <div style={{ fontFamily: 'var(--serif)', fontSize: 10, color: 'var(--ink-2)', letterSpacing: '.04em' }}>
                     {drag.libTask.icon} {drag.libTask.name}
                   </div>
-                  <div style={{ fontFamily: 'var(--mono)', fontSize: 10, color: 'var(--gold)', fontVariantNumeric: 'tabular-nums' }}>
+                  <div style={{ fontFamily: 'var(--mono)', fontSize: 10, fontVariantNumeric: 'tabular-nums',
+                    color: drag.ghost?.overlaps ? 'oklch(72% 0.18 22)' : 'var(--gold)' }}>
                     {fmtTime(drag.ghost.startMin)} – {fmtTime(drag.ghost.startMin + drag.ghost.durationMin)}
                   </div>
                 </div>
@@ -593,6 +691,7 @@ function App() {
       {modal?.kind === 'compose' && (
         <ComposeTaskSheet
           bucketId={modal.bucketId}
+          buckets={activeBuckets}
           library={library}
           catById={catById}
           suggestedStart={modal.suggestedStart}
@@ -637,6 +736,7 @@ function App() {
             instance={modal.instance}
             lib={lib}
             catById={catById}
+            buckets={activeBuckets}
             onClose={() => setModal(null)}
             onUpdate={onUpdateInstance}
             onDelete={() => onDeleteInstance(modal.instance.id)}

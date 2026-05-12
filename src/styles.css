@@ -24,27 +24,116 @@
   --gold: oklch(76% 0.11 78);
   --gold-soft: oklch(76% 0.11 78 / 0.18);
 
-  /* category colors */
-  --c-work:    oklch(58% 0.10 250);
-  --c-work-2:  oklch(42% 0.09 248);
-  --c-body:    oklch(63% 0.13 45);
-  --c-body-2:  oklch(46% 0.12 38);
-  --c-mind:    oklch(62% 0.08 145);
-  --c-mind-2:  oklch(43% 0.07 145);
-  --c-connect: oklch(67% 0.09 12);
-  --c-connect-2: oklch(48% 0.10 8);
-  --c-rest:    oklch(53% 0.09 295);
-  --c-rest-2:  oklch(38% 0.08 295);
-  --c-create:  oklch(64% 0.09 75);
-  --c-create-2: oklch(46% 0.08 70);
+  /* ── Semantic surface tokens ──────────────────── */
+  --topbar-bg:    oklch(17% 0.012 55 / 0.88);  /* sticky topbar glass */
+  --btn-bg:       oklch(28% 0.014 55 / 0.55);  /* icon-btn resting bg */
+  --track-bg:     oklch(21% 0.014 55 / 0.65);  /* timeline track fill */
+  --elapsed-fill: oklch(44% 0.018 62 / 0.70);  /* axis elapsed bar */
+  --elapsed-tint: oklch(44% 0.018 62 / 0.18);  /* track elapsed tint */
+  --ghost-border: oklch(76% 0.11 78 / 0.80);   /* drag ghost outline */
+  --ghost-fill:   oklch(76% 0.11 78 / 0.07);   /* drag ghost bg */
+  --bubble-deep:  oklch(16% 0.040 55);          /* radial gradient deep shadow */
+  --bubble-rim:   oklch(96% 0.02 80 / 0.18);   /* bubble border highlight */
+  --bubble-glow:  oklch(96% 0.02 80 / 0.25);   /* bubble inset glow */
+  --tooltip-bg:   oklch(14% 0.012 55 / 0.88);  /* drag info tooltip */
 
   --serif: "Shippori Mincho", "Hiragino Mincho ProN", "Noto Serif JP", "Songti SC", serif;
   --sans:  "Noto Sans JP", -apple-system, "Hiragino Sans", system-ui, sans-serif;
   --mono:  "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
 }
 
+/* ── Themes ───────────────────────────────────────────────────── */
+/* 茶 Cha — warm amber tea */
+:root[data-theme="cha"]{
+  --bg-0: oklch(12% 0.022 46);
+  --bg-1: oklch(16% 0.026 46);
+  --bg-2: oklch(19% 0.028 44);
+  --bg-3: oklch(23% 0.030 44);
+  --bg-4: oklch(27% 0.032 44);
+  --ink-1: oklch(93% 0.018 76);
+  --ink-2: oklch(78% 0.022 68);
+  --ink-3: oklch(60% 0.020 60);
+  --ink-4: oklch(43% 0.016 55);
+  --line-1: oklch(30% 0.024 48);
+  --line-2: oklch(38% 0.026 48);
+  --hairline: oklch(50% 0.020 54 / 0.35);
+  --gold: oklch(72% 0.14 62);
+  --gold-soft: oklch(72% 0.14 62 / 0.18);
+  --body-bg: #0c0905;
+  /* surface tokens */
+  --topbar-bg:    oklch(12% 0.022 46 / 0.88);
+  --btn-bg:       oklch(22% 0.022 46 / 0.55);
+  --track-bg:     oklch(17% 0.022 46 / 0.65);
+  --elapsed-fill: oklch(46% 0.022 54 / 0.70);
+  --elapsed-tint: oklch(46% 0.022 54 / 0.18);
+  --ghost-border: oklch(72% 0.14 62 / 0.80);
+  --ghost-fill:   oklch(72% 0.14 62 / 0.07);
+  --bubble-deep:  oklch(13% 0.040 48);
+  --tooltip-bg:   oklch(12% 0.018 46 / 0.88);
+}
+
+/* 墨 Sumi — cool ink / navy */
+:root[data-theme="sumi"]{
+  --bg-0: oklch(10% 0.010 228);
+  --bg-1: oklch(14% 0.014 225);
+  --bg-2: oklch(17% 0.016 222);
+  --bg-3: oklch(21% 0.018 220);
+  --bg-4: oklch(26% 0.020 220);
+  --ink-1: oklch(94% 0.010 200);
+  --ink-2: oklch(78% 0.015 205);
+  --ink-3: oklch(60% 0.015 210);
+  --ink-4: oklch(43% 0.012 215);
+  --line-1: oklch(30% 0.016 225);
+  --line-2: oklch(38% 0.018 222);
+  --hairline: oklch(50% 0.014 220 / 0.35);
+  --gold: oklch(70% 0.10 198);
+  --gold-soft: oklch(70% 0.10 198 / 0.18);
+  --body-bg: #060810;
+  /* surface tokens */
+  --topbar-bg:    oklch(10% 0.010 228 / 0.88);
+  --btn-bg:       oklch(20% 0.012 225 / 0.55);
+  --track-bg:     oklch(15% 0.012 225 / 0.65);
+  --elapsed-fill: oklch(40% 0.016 218 / 0.70);
+  --elapsed-tint: oklch(40% 0.016 218 / 0.18);
+  --ghost-border: oklch(70% 0.10 198 / 0.80);
+  --ghost-fill:   oklch(70% 0.10 198 / 0.07);
+  --bubble-deep:  oklch(11% 0.030 225);
+  --tooltip-bg:   oklch(10% 0.012 228 / 0.90);
+}
+
+/* 昼 Hiru — warm paper / day */
+:root[data-theme="hiru"]{
+  --bg-0: oklch(88% 0.012 78);
+  --bg-1: oklch(94% 0.008 80);
+  --bg-2: oklch(90% 0.012 76);
+  --bg-3: oklch(86% 0.016 74);
+  --bg-4: oklch(80% 0.020 70);
+  --ink-1: oklch(18% 0.020 55);
+  --ink-2: oklch(34% 0.018 55);
+  --ink-3: oklch(50% 0.015 55);
+  --ink-4: oklch(64% 0.012 58);
+  --line-1: oklch(76% 0.016 72);
+  --line-2: oklch(70% 0.018 68);
+  --hairline: oklch(62% 0.014 66 / 0.35);
+  --gold: oklch(50% 0.14 70);
+  --gold-soft: oklch(50% 0.14 70 / 0.18);
+  --body-bg: oklch(88% 0.012 78);
+  /* surface tokens */
+  --topbar-bg:    oklch(94% 0.008 80 / 0.90);
+  --btn-bg:       oklch(80% 0.016 74 / 0.60);
+  --track-bg:     oklch(88% 0.012 76 / 0.70);
+  --elapsed-fill: oklch(58% 0.020 62 / 0.50);
+  --elapsed-tint: oklch(58% 0.020 62 / 0.12);
+  --ghost-border: oklch(50% 0.14 70 / 0.80);
+  --ghost-fill:   oklch(50% 0.14 70 / 0.08);
+  --bubble-deep:  oklch(18% 0.040 55);
+  --bubble-rim:   oklch(20% 0.02 60 / 0.20);
+  --bubble-glow:  oklch(20% 0.02 60 / 0.15);
+  --tooltip-bg:   oklch(94% 0.008 80 / 0.94);
+}
+
 *{ box-sizing: border-box; }
-html, body{ margin:0; padding:0; background:#0c0a07; color: var(--ink-1); font-family: var(--sans); overscroll-behavior: none; -webkit-font-smoothing: antialiased; }
+html, body{ margin:0; padding:0; background: var(--body-bg, #0c0a07); color: var(--ink-1); font-family: var(--sans); overscroll-behavior: none; -webkit-font-smoothing: antialiased; }
 
 button{ font: inherit; color: inherit; background: transparent; border: 0; padding: 0; cursor: default; }
 input, textarea{ font: inherit; color: inherit; }
@@ -107,18 +196,18 @@ input, textarea{ font: inherit; color: inherit; }
   position: relative; z-index: 1;
   -webkit-overflow-scrolling: touch;
   scrollbar-width: thin;
-  scrollbar-color: oklch(50% 0.015 60 / 0.3) transparent;
+  scrollbar-color: var(--line-2) transparent;
   cursor: grab;
 }
 .scroll:active{ cursor: grabbing; }
 .scroll::-webkit-scrollbar{ width: 3px; }
 .scroll::-webkit-scrollbar-track{ background: transparent; }
 .scroll::-webkit-scrollbar-thumb{
-  background: oklch(50% 0.015 60 / 0.3);
+  background: var(--line-2);
   border-radius: 99px;
 }
 .scroll::-webkit-scrollbar-thumb:hover{
-  background: oklch(60% 0.015 60 / 0.5);
+  background: var(--ink-4);
 }
 
 /* Top bar */
@@ -126,7 +215,9 @@ input, textarea{ font: inherit; color: inherit; }
   display: flex; align-items: flex-end; justify-content: space-between;
   padding: 8px 20px 12px;
   position: sticky; top: 0; z-index: 10;
-  background: var(--bg-1);
+  background: var(--topbar-bg);
+  backdrop-filter: blur(16px) saturate(1.3);
+  -webkit-backdrop-filter: blur(16px) saturate(1.3);
   border-bottom: .5px solid var(--line-1);
 }
 
@@ -146,7 +237,8 @@ input, textarea{ font: inherit; color: inherit; }
   background: var(--gold);
 }
 .week-dot.wd-today{
-  background: oklch(76% 0.11 78 / 0.42);
+  background: var(--gold);
+  opacity: 0.45;
 }
 /* Weekend (Sat=index5, Sun=index6) — square instead of circle */
 .week-dot.wd-weekend{
@@ -171,7 +263,7 @@ input, textarea{ font: inherit; color: inherit; }
   width: 36px; height: 36px; border-radius: 999px;
   display:flex; align-items:center; justify-content:center;
   color: var(--ink-2);
-  background: oklch(28% 0.014 55 / 0.55);
+  background: var(--btn-bg);
   border: .5px solid var(--hairline);
   transition: background .15s, color .15s;
 }
@@ -203,8 +295,8 @@ input, textarea{ font: inherit; color: inherit; }
   display: inline-flex; align-items: center; justify-content: center;
   margin-left: 6px;
   color: var(--gold);
-  background: oklch(76% 0.11 78 / 0.08);
-  border: .5px solid oklch(76% 0.11 78 / 0.45);
+  background: var(--gold-soft);
+  border: .5px solid var(--gold);
   transition: background .15s, transform .12s;
 }
 .bucket-add:active{ background: var(--gold-soft); transform: scale(.94); }
@@ -237,13 +329,13 @@ input, textarea{ font: inherit; color: inherit; }
 /* Elapsed time fill in axis — flat single colour */
 .axis-elapsed{
   position: absolute; left: 0; top: 0; bottom: 0;
-  background: oklch(44% 0.018 62 / 0.70);
+  background: var(--elapsed-fill);
   pointer-events: none;
 }
 /* Elapsed tint on track — same flat, very subtle */
 .track-elapsed{
   position: absolute; left: 0; top: 0; bottom: 0;
-  background: oklch(44% 0.018 62 / 0.18);
+  background: var(--elapsed-tint);
   pointer-events: none; z-index: 0;
 }
 
@@ -252,8 +344,7 @@ input, textarea{ font: inherit; color: inherit; }
   margin: 0;
   border-top: .5px solid var(--line-1);
   border-bottom: .5px solid var(--line-1);
-  background:
-    linear-gradient(180deg, oklch(22% 0.014 55 / .65), oklch(20% 0.014 55 / .65));
+  background: var(--track-bg);
 }
 .track::before{
   content: '';
@@ -314,11 +405,30 @@ input, textarea{ font: inherit; color: inherit; }
 .ghost{
   position: absolute; pointer-events: none;
   border-radius: 50%;
-  border: 1.5px dashed oklch(76% 0.11 78 / .8);
-  background: oklch(76% 0.11 78 / .07);
+  border: 1.5px dashed var(--ghost-border);
+  background: var(--ghost-fill);
+  transition: border-color .15s, background .15s;
 }
 .ghost.shape-squircle{ border-radius: 32%; }
 .ghost.shape-rect{ border-radius: 12px; }
+/* Ghost when overlapping another task */
+.ghost.is-overlap{
+  border: 2px solid oklch(64% 0.16 22 / .85);
+  background: oklch(50% 0.12 22 / .18);
+  animation: ghostOverlapPulse .7s ease-in-out infinite;
+}
+@keyframes ghostOverlapPulse{
+  0%, 100% { opacity: .7; }
+  50%       { opacity: 1;  }
+}
+/* Bubble highlighted as conflicted during drag */
+.bubble.is-conflict{
+  animation: conflictRing .7s ease-in-out infinite;
+}
+@keyframes conflictRing{
+  0%, 100% { filter: brightness(1);   }
+  50%       { filter: brightness(1.35); }
+}
 
 /* Row highlight band shown during drag */
 .row-band{
@@ -326,8 +436,8 @@ input, textarea{ font: inherit; color: inherit; }
   pointer-events: none;
   background: var(--gold);
   opacity: .06;
-  border-top: .5px solid oklch(76% 0.11 78 / .3);
-  border-bottom: .5px solid oklch(76% 0.11 78 / .3);
+  border-top: .5px solid var(--ghost-border);
+  border-bottom: .5px solid var(--ghost-border);
   transition: top .12s ease, height .12s ease;
 }
 
